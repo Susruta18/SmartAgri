@@ -10,7 +10,6 @@ const navigation = [
   { name: 'Dashboard', href: '/', icon: LayoutDashboard },
   { name: 'Sensors', href: '/sensor-data', icon: Activity },
   { name: 'Crop Health', href: '/crop-health', icon: Leaf },
-  { name: 'Data Collection', href: '/crop-health-collection', icon: Leaf },
   { name: 'Plant Disease AI', href: '/plant-disease', icon: Camera },
   { name: 'Weather', href: '/weather', icon: Cloud },
   { name: 'History', href: '/history', icon: History },

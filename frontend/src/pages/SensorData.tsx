@@ -118,7 +118,7 @@ const SensorData: React.FC = () => {
           <SensorDetailCard
             icon={Droplets}
             title="Soil Moisture (Raw)"
-            value={sensorData.soilMoistureRaw || 0}
+            value={sensorData.soilMoistureRaw ?? 0}
             unit="ADC"
             description="Raw analog reading (4095 = Dry, 0 = Wet)."
             status="normal"
@@ -176,6 +176,15 @@ const SensorData: React.FC = () => {
             description="YL-83 Rain Sensor — measures the amount of rainfall."
             status={sensorData.rainIntensity > 50 ? 'warning' : 'normal'}
             color="bg-indigo-600"
+          />
+          <SensorDetailCard
+            icon={CloudRain}
+            title="Rain (Raw)"
+            value={sensorData.rainRaw ?? 0}
+            unit="ADC"
+            description="Raw analog ADC value (4095 = Dry, lower = Wetter)."
+            status="normal"
+            color="bg-violet-600"
           />
         </div>
       )}

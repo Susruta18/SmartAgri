@@ -32,6 +32,7 @@ const CropHealthDataCollection: React.FC = () => {
   const [submitMessage, setSubmitMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
   
   const [stats, setStats] = useState<StatsData | null>(null);
+  const [statsError, setStatsError] = useState<string | null>(null);
 
   // Fetch stats on mount
   useEffect(() => {
@@ -39,11 +40,13 @@ const CropHealthDataCollection: React.FC = () => {
   }, []);
 
   const fetchStats = async () => {
+    setStatsError(null);
     try {
       const data = await getStats();
       setStats(data);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to fetch stats:', err);
+      setStatsError(err.response?.data?.message || err.message || 'Failed to load statistics.');
     }
   };
 
@@ -237,33 +240,41 @@ const CropHealthDataCollection: React.FC = () => {
               </CardTitle>
             </CardHeader>
             <CardContent>
-              {stats ? (
-                <div className="space-y-4">
-                  <div>
-                    <div className="text-3xl font-bold">{stats.totalObservations}</div>
-                    <div className="text-sm text-slate-500">Total Observations</div>
+              {statsError ? (
+                <div className="text-center text-red-600 text-sm py-4">{statsError}</div>
+              ) : stats ? (
+                stats.totalObservations === 0 ? (
+                  <div className="text-center text-slate-500 text-sm py-8 border border-dashed rounded bg-slate-50">
+                    No crop health observations collected yet.
                   </div>
-                  
-                  <div className="space-y-2 border-t pt-4">
-                    <div className="flex justify-between items-center text-sm">
-                      <span className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-green-500"></div> Healthy</span>
-                      <span className="font-semibold">{stats.healthyCount}</span>
+                ) : (
+                  <div className="space-y-4">
+                    <div>
+                      <div className="text-3xl font-bold">{stats.totalObservations}</div>
+                      <div className="text-sm text-slate-500">Total Observations</div>
                     </div>
-                    <div className="flex justify-between items-center text-sm">
-                      <span className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-amber-500"></div> Stressed</span>
-                      <span className="font-semibold">{stats.stressedCount}</span>
+                    
+                    <div className="space-y-2 border-t pt-4">
+                      <div className="flex justify-between items-center text-sm">
+                        <span className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-green-500"></div> Healthy</span>
+                        <span className="font-semibold">{stats.healthyCount}</span>
+                      </div>
+                      <div className="flex justify-between items-center text-sm">
+                        <span className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-amber-500"></div> Stressed</span>
+                        <span className="font-semibold">{stats.stressedCount}</span>
+                      </div>
+                      <div className="flex justify-between items-center text-sm">
+                        <span className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-red-500"></div> Severely Stressed</span>
+                        <span className="font-semibold">{stats.severelyStressedCount}</span>
+                      </div>
                     </div>
-                    <div className="flex justify-between items-center text-sm">
-                      <span className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-red-500"></div> Severely Stressed</span>
-                      <span className="font-semibold">{stats.severelyStressedCount}</span>
-                    </div>
-                  </div>
 
-                  <div className="space-y-2 border-t pt-4 text-sm text-slate-600">
-                    <div><strong>Crops:</strong> {stats.uniqueCrops.join(', ') || 'None'}</div>
-                    <div><strong>Devices:</strong> {stats.uniqueDevices.join(', ') || 'None'}</div>
+                    <div className="space-y-2 border-t pt-4 text-sm text-slate-600">
+                      <div><strong>Crops:</strong> {stats.uniqueCrops.join(', ') || 'None'}</div>
+                      <div><strong>Devices:</strong> {stats.uniqueDevices.join(', ') || 'None'}</div>
+                    </div>
                   </div>
-                </div>
+                )
               ) : (
                 <div className="text-center text-slate-500 text-sm py-4">Loading stats...</div>
               )}

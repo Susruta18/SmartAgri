@@ -12,31 +12,18 @@ import { dispatchSensorNotifications } from '../services/notificationDispatcher'
 const sensorPayloadSchema = z.object({
   deviceId: z.string().min(1),
 
-  // Soil moisture percentage: 0-100
   soilMoisture: z.number().min(0).max(100),
+  soilMoistureRaw: z.number().min(0),
 
-  // Soil moisture raw ADC: 0-4095
-  soilMoistureRaw: z.number().min(0).max(4095).optional().default(0),
-
-  // Soil temperature in Celsius
   soilTemperature: z.number().min(-40).max(125),
-
-  // Air temperature in Celsius
   airTemperature: z.number().min(-40).max(80),
-
-  // Air humidity percentage
   humidity: z.number().min(0).max(100),
 
-  // Light intensity in lux
   lightIntensity: z.number().min(0),
 
-  // Rain detected
   rainDetected: z.boolean(),
+  rainRaw: z.number().min(0),
 
-  // Rain raw ADC: 0-4095
-  rainRaw: z.number().min(0).max(4095).optional().default(0),
-
-  // Rain intensity percentage: 0-100
   rainIntensity: z.number().min(0).max(100).optional().default(0),
 });
 

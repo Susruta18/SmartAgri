@@ -16,6 +16,7 @@ export interface SensorData {
   humidity: number;           // %
   lightIntensity: number;     // lux
   rainDetected: boolean;
+  rainRaw?: number;           // Raw ADC
   rainIntensity: number;      // %
   timestamp: string;
 }

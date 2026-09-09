@@ -1,1 +1,4 @@
 timestamp,crop,soil_moisture,air_temperature,air_humidity,soil_temperature,rain,light_intensity,health_status
+2026-09-08T11:04:17.147Z,Wheat,52.3,25.8,65,23.4,0,350,Stressed
+2026-09-08T11:04:17.147Z,Tomato,52.3,25.8,65,23.4,0,350,Healthy
+2026-09-08T11:05:27.147Z,Corn,52.3,25.8,65,23.4,0,350,Severely_Stressed

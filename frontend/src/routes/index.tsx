@@ -6,7 +6,6 @@ import Dashboard from '@/pages/Dashboard';
 import Login from '@/pages/Login';
 import SensorData from '@/pages/SensorData';
 import CropHealth from '@/pages/CropHealth';
-import CropHealthDataCollection from '@/pages/CropHealthDataCollection';
 import Weather from '@/pages/Weather';
 import History from '@/pages/History';
 import Notifications from '@/pages/Notifications';
@@ -32,7 +31,6 @@ export const router = createHashRouter([
           { index: true, element: <Dashboard /> },
           { path: 'sensor-data', element: <SensorData /> },
           { path: 'crop-health', element: <CropHealth /> },
-          { path: 'crop-health-collection', element: <CropHealthDataCollection /> },
           { path: 'plant-disease', element: <PlantDiseaseDetection /> },
           { path: 'weather', element: <Weather /> },
           { path: 'history', element: <History /> },
