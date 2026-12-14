@@ -5,6 +5,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/api/axios';
+import { normalizeImageForInference } from '@/services/cameraService';
 import {
   DEFAULT_DISCLAIMER,
   DEFAULT_HEALTHY_MESSAGE,
@@ -239,25 +240,15 @@ export const useCropUpload = () => {
     { imageBase64: string; capturedAt: string; expectedCrop?: string; mode?: DetectionMode }
   >({
     mutationFn: async ({ imageBase64, capturedAt, expectedCrop, mode = 'leaf' }) => {
-      const byteCharacters = atob(imageBase64);
-      const byteArrays: BlobPart[] = [];
-      for (let offset = 0; offset < byteCharacters.length; offset += 512) {
-        const slice = byteCharacters.slice(offset, offset + 512);
-        const byteNumbers = new Array(slice.length);
-        for (let i = 0; i < slice.length; i++) {
-          byteNumbers[i] = slice.charCodeAt(i);
-        }
-        byteArrays.push(new Uint8Array(byteNumbers));
-      }
-      const blob = new Blob(byteArrays, { type: 'image/jpeg' });
+      const normalized = await normalizeImageForInference(imageBase64, 1024, 0.86);
 
       const aiResult = mode === 'produce'
-        ? await predictProduce(blob, 'produce.jpg', expectedCrop)
-        : await predictPlantDisease(blob, 'crop.jpg', expectedCrop);
+        ? await predictProduce(normalized.blob, 'produce.jpg', expectedCrop)
+        : await predictPlantDisease(normalized.blob, 'crop.jpg', expectedCrop);
       const analysisDetails = mapPredictionToAnalysis(aiResult);
 
       let savedImageId = 'local-' + Date.now();
-      let savedImageUrl = `data:image/jpeg;base64,${imageBase64}`;
+      let savedImageUrl = normalized.dataUrl;
 
       // Save to backend history when the image passes quality check and reaches a category decision
       if (
@@ -267,7 +258,7 @@ export const useCropUpload = () => {
       ) {
         try {
           const saveRes = await api.post('/crop/upload', {
-            imageBase64: `data:image/jpeg;base64,${imageBase64}`,
+            imageBase64: normalized.dataUrl,
             capturedAt,
             expectedCrop,
             detectionMode: mode,
@@ -325,7 +316,8 @@ export const useReanalyzeCrop = () => {
       if (!response.ok) {
         throw new Error('Could not load saved crop image for re-analysis.');
       }
-      const blob = await response.blob();
+      const rawBlob = await response.blob();
+      const { blob } = await normalizeImageForInference(rawBlob, 1024, 0.86);
       const aiResult = mode === 'produce'
         ? await predictProduce(blob, 'produce.jpg', expectedCrop)
         : await predictPlantDisease(blob, 'crop.jpg', expectedCrop);

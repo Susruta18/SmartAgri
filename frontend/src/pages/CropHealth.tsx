@@ -16,7 +16,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { cn } from '@/utils';
-import { captureImage } from '@/services/cameraService';
+import { captureImage, normalizeImageForInference } from '@/services/cameraService';
 import { SUPPORTED_CROPS, PRODUCE_CATEGORIES, type DetectionMode } from '@/services/plantDiseaseApi';
 import { DiseaseResultCard } from '@/components/DiseaseResultCard';
 import { DetectionModeSwitch } from '@/components/DetectionModeSwitch';
@@ -118,7 +118,7 @@ const CropHealth: React.FC = () => {
     setFlowState('captured');
   };
 
-  const handleFileSelected = (file: File) => {
+  const handleFileSelected = async (file: File) => {
     const validTypes = ['image/jpeg', 'image/png', 'image/webp'];
     if (!validTypes.includes(file.type)) {
       toast.error('Invalid file type', { description: 'Please choose a JPG, PNG, or WEBP leaf photo.' });
@@ -128,17 +128,16 @@ const CropHealth: React.FC = () => {
       toast.error('File too large', { description: 'Maximum image size is 12 MB.' });
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = reader.result as string;
-      const base64 = dataUrl.split(',')[1] || '';
+    try {
+      const normalized = await normalizeImageForInference(file, 1024, 0.86);
       setCameraError(null);
       setResult(null);
-      setCapturedImageUrl(dataUrl);
-      setCapturedBase64(base64);
+      setCapturedImageUrl(normalized.dataUrl);
+      setCapturedBase64(normalized.base64);
       setFlowState('captured');
-    };
-    reader.readAsDataURL(file);
+    } catch {
+      toast.error('Invalid image', { description: 'Could not decode this image file. Please try another photo.' });
+    }
   };
 
   const handleRetake = () => {
@@ -277,8 +276,8 @@ const CropHealth: React.FC = () => {
                   </CardTitle>
                   <CardDescription>
                     {isProduce
-                      ? 'Take a clear photo of a fruit or vegetable item'
-                      : 'Take a sharp photo of a single leaf against a clean background'}
+                      ? 'Hold the camera close so 1 fruit or vegetable fills ~65-80% of the center frame'
+                      : 'Take a sharp close-up so 1 leaf fills ~65-80% of the frame against a clean background'}
                   </CardDescription>
                 </div>
                 {flowState === 'result' && result && result.status === 'ok' && (

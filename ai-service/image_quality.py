@@ -16,6 +16,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP"}
 MAX_BYTES = 12 * 1024 * 1024          # 12 MB upload cap
 MAX_PIXELS = 50_000_000               # decompression-bomb guard (~7000x7000)
+DECODE_MAX_SIDE = 640                 # bound decoded RGB bitmap size (inference uses 224, quality uses 256)
 MIN_SIDE = 96                         # px, below this we refuse
 WARN_SIDE = 160
 
@@ -56,29 +57,37 @@ def laplacian_variance(gray: np.ndarray) -> float:
 
 
 def decode_image(data: bytes):
-    """Validate + decode raw bytes. Returns (PIL.Image RGB or None, QualityReport)."""
+    """Validate + decode raw bytes with bounded resolution. Returns (PIL.Image RGB or None, QualityReport)."""
     if not data:
         return None, QualityReport(False, "empty_file", MESSAGES["empty_file"])
     if len(data) > MAX_BYTES:
         return None, QualityReport(False, "file_too_large", MESSAGES["file_too_large"])
     try:
-        probe = Image.open(BytesIO(data))
-        fmt = (probe.format or "").upper()
-        w, h = probe.size
+        with Image.open(BytesIO(data)) as img:
+            fmt = (img.format or "").upper()
+            w, h = img.size
+            if fmt not in ALLOWED_FORMATS:
+                return None, QualityReport(False, "unsupported_format", MESSAGES["unsupported_format"], {"format": fmt})
+            if w * h > MAX_PIXELS:
+                return None, QualityReport(False, "too_many_pixels", MESSAGES["too_many_pixels"], {"width": w, "height": h})
+            short = max(1, min(w, h))
+            max_side = max(DECODE_MAX_SIDE, int(round(WARN_SIDE * max(w, h) / short))) if short >= WARN_SIDE else DECODE_MAX_SIDE
+            if fmt == "JPEG" and max(w, h) > max_side:
+                img.draft("RGB", (max_side, max_side))
+            transposed = ImageOps.exif_transpose(img)
+            if max(transposed.size) > max_side:
+                transposed.thumbnail((max_side, max_side), Image.Resampling.BILINEAR)
+            rgb = transposed if transposed.mode == "RGB" else transposed.convert("RGB")
+            rgb.load()
+            out = rgb.copy()
+            return out, QualityReport(
+                True,
+                metrics={"format": fmt, "original_width": w, "original_height": h, "width": out.size[0], "height": out.size[1]},
+            )
     except (UnidentifiedImageError, OSError, ValueError, SyntaxError):
         return None, QualityReport(False, "invalid_image", MESSAGES["invalid_image"])
-    if fmt not in ALLOWED_FORMATS:
-        return None, QualityReport(False, "unsupported_format", MESSAGES["unsupported_format"], {"format": fmt})
-    if w * h > MAX_PIXELS:
-        return None, QualityReport(False, "too_many_pixels", MESSAGES["too_many_pixels"], {"width": w, "height": h})
-    try:
-        img = Image.open(BytesIO(data))
-        img = ImageOps.exif_transpose(img)          # honour phone-camera rotation
-        img = img.convert("RGB")
-        img.load()
     except Exception:
         return None, QualityReport(False, "invalid_image", MESSAGES["invalid_image"])
-    return img, QualityReport(True, metrics={"format": fmt, "width": img.size[0], "height": img.size[1]})
 
 
 def assess_quality(

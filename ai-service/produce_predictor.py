@@ -76,6 +76,11 @@ class ProducePredictor:
             raise FileNotFoundError(f"Produce class names not found: {self.class_names_path}")
 
         import tensorflow as tf
+        try:
+            tf.config.threading.set_intra_op_parallelism_threads(1)
+            tf.config.threading.set_inter_op_parallelism_threads(1)
+        except RuntimeError:
+            pass
 
         with open(self.class_names_path, "r", encoding="utf-8") as f:
             class_dict = json.load(f)
@@ -165,7 +170,8 @@ class ProducePredictor:
         return "__unsupported__"
 
     def preprocess(self, img: Image.Image) -> np.ndarray:
-        sq = center_square_crop(img.convert("RGB")).resize((224, 224), Image.BILINEAR)
+        rgb = img if img.mode == "RGB" else img.convert("RGB")
+        sq = center_square_crop(rgb).resize((224, 224), Image.BILINEAR)
         arr = np.asarray(sq, dtype=np.float32)
         return ((arr / 127.5) - 1.0)[None, ...]
 

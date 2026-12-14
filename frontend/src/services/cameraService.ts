@@ -78,6 +78,8 @@ export const captureImage = async (): Promise<CameraResult> => {
     // ── Launch native camera ──────────────────────────────────────────────────
     const photo = await Camera.getPhoto({
       quality: 85,
+      width: 1024,
+      height: 1024,
       allowEditing: false,
       resultType: CameraResultType.Base64,
       source: CameraSource.Camera, // Always uses native camera, NOT gallery
@@ -95,12 +97,16 @@ export const captureImage = async (): Promise<CameraResult> => {
     }
 
     const format = photo.format || 'jpeg';
-    const base64 = photo.base64String;
-    const dataUrl = `data:image/${format};base64,${base64}`;
+    const rawDataUrl = `data:image/${format};base64,${photo.base64String}`;
+    const normalized = await normalizeImageForInference(rawDataUrl, 1024, 0.86);
 
     return {
       success: true,
-      image: { dataUrl, base64, format },
+      image: {
+        dataUrl: normalized.dataUrl,
+        base64: normalized.base64,
+        format: 'jpeg',
+      },
     };
   } catch (err: any) {
     const message = err?.message || String(err);
@@ -132,3 +138,74 @@ export const captureImage = async (): Promise<CameraResult> => {
     };
   }
 };
+
+export interface NormalizedImage {
+  blob: Blob;
+  base64: string;
+  dataUrl: string;
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(reader.error || new Error('Failed to read image blob'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * Downscales oversized smartphone camera / gallery images (up to 1024 px max edge)
+ * before AI inference or backend upload so neither the phone WebView nor Render AI
+ * allocates giant full-resolution bitmaps.
+ */
+export async function normalizeImageForInference(
+  input: Blob | string,
+  maxSide = 1024,
+  quality = 0.86
+): Promise<NormalizedImage> {
+  const srcBlob =
+    typeof input === 'string'
+      ? await (await fetch(input.startsWith('data:') ? input : `data:image/jpeg;base64,${input}`)).blob()
+      : input;
+
+  const objectUrl = URL.createObjectURL(srcBlob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Failed to decode image for normalization'));
+      el.src = objectUrl;
+    });
+
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (w > 0 && h > 0 && (Math.max(w, h) > maxSide || srcBlob.size > 600_000)) {
+      const scale = Math.min(1, maxSide / Math.max(w, h));
+      const tw = Math.max(1, Math.round(w * scale));
+      const th = Math.max(1, Math.round(h * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = tw;
+      canvas.height = th;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(img, 0, 0, tw, th);
+        const outBlob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob(resolve, 'image/jpeg', quality)
+        );
+        if (outBlob) {
+          const dataUrl = await blobToDataUrl(outBlob);
+          const base64 = dataUrl.split(',')[1] || '';
+          return { blob: outBlob, base64, dataUrl };
+        }
+      }
+    }
+
+    const dataUrl =
+      typeof input === 'string' && input.startsWith('data:') ? input : await blobToDataUrl(srcBlob);
+    const base64 = dataUrl.split(',')[1] || '';
+    return { blob: srcBlob, base64, dataUrl };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}

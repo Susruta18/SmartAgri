@@ -13,7 +13,7 @@ import {
   PRODUCE_CATEGORIES,
   type DetectionMode,
 } from '@/services/plantDiseaseApi';
-import { captureImage } from '@/services/cameraService';
+import { captureImage, normalizeImageForInference } from '@/services/cameraService';
 import { mapPredictionToAnalysis, type CropAnalysisDetails } from '@/hooks/useCropAnalysis';
 import { DiseaseResultCard } from '@/components/DiseaseResultCard';
 import { DetectionModeSwitch } from '@/components/DetectionModeSwitch';
@@ -48,7 +48,7 @@ const PlantDiseaseDetection: React.FC = () => {
     if (file) processFile(file);
   };
 
-  const processFile = (file: File) => {
+  const processFile = async (file: File) => {
     const validTypes = ['image/jpeg', 'image/png', 'image/webp'];
     if (!validTypes.includes(file.type)) {
       setError('Invalid file type. Please upload a JPG, PNG, or WEBP image.');
@@ -59,10 +59,20 @@ const PlantDiseaseDetection: React.FC = () => {
       return;
     }
 
-    setError(null);
-    setAnalysis(null);
-    setSelectedFile(file);
-    setPreviewUrl(URL.createObjectURL(file));
+    try {
+      const normalized = await normalizeImageForInference(file, 1024, 0.86);
+      const resizedFile = new File(
+        [normalized.blob],
+        file.name.replace(/\.[^.]+$/, '.jpg'),
+        { type: 'image/jpeg' }
+      );
+      setError(null);
+      setAnalysis(null);
+      setSelectedFile(resizedFile);
+      setPreviewUrl(normalized.dataUrl);
+    } catch {
+      setError('Could not process this image file. Please try another photo.');
+    }
   };
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
@@ -167,8 +177,8 @@ const PlantDiseaseDetection: React.FC = () => {
               <CardTitle>Image Upload &amp; Capture</CardTitle>
               <CardDescription>
                 {isProduce
-                  ? 'Select a sharp close-up of a single fruit or vegetable.'
-                  : 'Select a sharp close-up of a single crop leaf.'}
+                  ? 'Select or capture a close-up where 1 fruit or vegetable fills most of the frame.'
+                  : 'Select or capture a sharp close-up where 1 crop leaf fills most of the frame.'}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">

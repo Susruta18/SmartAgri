@@ -75,6 +75,11 @@ class PlantDiseasePredictor:
             raise FileNotFoundError(f"Class names file not found: {self.class_names_path}")
 
         import tensorflow as tf  # lazy import to keep startup fast
+        try:
+            tf.config.threading.set_intra_op_parallelism_threads(1)
+            tf.config.threading.set_inter_op_parallelism_threads(1)
+        except RuntimeError:
+            pass
 
         with open(self.class_names_path, "r", encoding="utf-8") as f:
             class_dict = json.load(f)
@@ -165,8 +170,9 @@ class PlantDiseasePredictor:
         return "__unsupported__"
 
     def preprocess(self, img: Image.Image) -> np.ndarray:
-        img = center_square_crop(img.convert("RGB")).resize((224, 224), Image.BILINEAR)
-        return (np.asarray(img, dtype=np.float32) / 255.0)[None, ...]
+        rgb = img if img.mode == "RGB" else img.convert("RGB")
+        sq = center_square_crop(rgb).resize((224, 224), Image.BILINEAR)
+        return (np.asarray(sq, dtype=np.float32) / 255.0)[None, ...]
 
     def predict_probs(self, img: Image.Image) -> np.ndarray:
         probs, _ = self.predict_with_features(img)
