@@ -12,18 +12,18 @@
     "test_image_count": 5478,
     "class_weights_used": true,
     "random_seed": 42,
-    "phase1_epochs_completed": 15,
-    "phase2_epochs_completed": 30,
-    "best_validation_loss": 1.0252978801727295,
-    "best_validation_accuracy": 0.78125,
+    "phase1_epochs_completed": 2,
+    "phase2_epochs_completed": 1,
+    "best_validation_loss": 3.8421027660369873,
+    "best_validation_accuracy": 0.0062500000931322575,
     "final_test_metrics": {
-        "accuracy": 0.7946330904960632,
-        "macro_precision": 0.7751152472674011,
-        "macro_recall": 0.7593733733811753,
-        "macro_f1": 0.7299073285528203,
-        "weighted_precision": 0.8268986402165245,
-        "weighted_recall": 0.7946330777656079,
-        "weighted_f1": 0.7882714747354514
+        "accuracy": 0.45655348896980286,
+        "macro_precision": 0.40926464557041203,
+        "macro_recall": 0.34487987686744703,
+        "macro_f1": 0.2988012698895201,
+        "weighted_precision": 0.49738828053351186,
+        "weighted_recall": 0.4565534866739686,
+        "weighted_f1": 0.40928349399226643
     },
-    "training_date": "2026-08-25T23:06:37.460549"
+    "training_date": "2026-09-28T12:32:12.942000"
 }

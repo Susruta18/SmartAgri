@@ -66,8 +66,11 @@ if (aiServiceUrl.includes('ngrok') || aiServiceUrl === 'https://smartagri-ai.onr
 app.use('/api/predict', createProxyMiddleware({
   target: aiServiceUrl,
   changeOrigin: true,
+  proxyTimeout: 120000,
+  timeout: 120000,
   pathRewrite: {
     '^/plant-disease': '/predict/plant-disease',
+    '^/produce': '/predict/produce',
     '^/': '/predict/'
   }
 }));

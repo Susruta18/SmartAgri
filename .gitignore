@@ -13,6 +13,13 @@ __pycache__/
 *.pyc
 frontend/android/
 test_check.zip
-ai-service/models/yield_model.joblibscratch/
+ai-service/models/yield_model.joblib
+ai-service/models/produce_mobilenetv2.keras
+scratch/
+.keras_home/
+ai-service/training/.cache/
+datasets/fruit_veg_dataset.zip
+datasets/fruit_veg_raw/
+datasets/plant_disease_raw/
 final_report.txt
 test_output.txt

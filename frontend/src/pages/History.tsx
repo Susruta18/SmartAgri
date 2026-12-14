@@ -97,11 +97,11 @@ const History: React.FC = () => {
       ) : (
         <div className="grid gap-6 md:grid-cols-2">
 
-          {/* Soil Moisture % & Humidity */}
+          {/* Air Humidity */}
           <Card className="shadow-sm">
             <CardHeader>
-              <CardTitle>Moisture & Humidity</CardTitle>
-              <CardDescription>Soil moisture (%) vs air humidity (%)</CardDescription>
+              <CardTitle>Air Humidity</CardTitle>
+              <CardDescription>Relative air humidity (%)</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="h-[300px] w-full">
@@ -112,7 +112,6 @@ const History: React.FC = () => {
                     <YAxis {...axisStyle} tickFormatter={(v) => `${v}%`} domain={[0, 100]} />
                     <Tooltip {...tooltipStyle} />
                     <Legend />
-                    <Line type="monotone" dataKey="soilMoisture" name="Soil Moisture (%)" stroke="hsl(var(--primary))" strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
                     <Line type="monotone" dataKey="humidity" name="Air Humidity (%)" stroke="#0ea5e9" strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
                   </LineChart>
                 </ResponsiveContainer>
@@ -304,29 +303,7 @@ const History: React.FC = () => {
           {/* Moisture-focused tab */}
           <TabsContent value="moisture">
             {!hasData ? <EmptyState /> : (
-              <div className="grid gap-6 md:grid-cols-2">
-                <Card className="shadow-sm">
-                  <CardHeader><CardTitle>Soil Moisture %</CardTitle><CardDescription>Percentage (0–100%)</CardDescription></CardHeader>
-                  <CardContent>
-                    <div className="h-[300px] w-full">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <AreaChart data={chartData} margin={{ top: 5, right: 30, left: 0, bottom: 5 }}>
-                          <defs>
-                            <linearGradient id="gradMoist" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor="hsl(var(--primary))" stopOpacity={0.3} />
-                              <stop offset="95%" stopColor="hsl(var(--primary))" stopOpacity={0} />
-                            </linearGradient>
-                          </defs>
-                          <CartesianGrid {...gridStyle} />
-                          <XAxis dataKey="time" {...axisStyle} />
-                          <YAxis {...axisStyle} tickFormatter={(v) => `${v}%`} domain={[0, 100]} />
-                          <Tooltip {...tooltipStyle} />
-                          <Area type="monotone" dataKey="soilMoisture" name="Soil Moisture (%)" stroke="hsl(var(--primary))" strokeWidth={2} fillOpacity={1} fill="url(#gradMoist)" dot={false} />
-                        </AreaChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </CardContent>
-                </Card>
+              <div className="grid gap-6">
                 <Card className="shadow-sm">
                   <CardHeader><CardTitle>Soil Moisture Raw ADC</CardTitle><CardDescription>ADC value (4095 = Dry, 0 = Wet)</CardDescription></CardHeader>
                   <CardContent>

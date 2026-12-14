@@ -108,15 +108,6 @@ const SensorData: React.FC = () => {
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           <SensorDetailCard
             icon={Droplets}
-            title="Soil Moisture"
-            value={sensorData.soilMoisture}
-            unit="%"
-            description="Capacitive Soil Moisture Sensor v2.0 — measures volumetric water content of soil."
-            status={sensorData.soilMoisture < 30 || sensorData.soilMoisture > 80 ? 'warning' : 'normal'}
-            color="bg-blue-500"
-          />
-          <SensorDetailCard
-            icon={Droplets}
             title="Soil Moisture (Raw)"
             value={sensorData.soilMoistureRaw ?? 0}
             unit="ADC"

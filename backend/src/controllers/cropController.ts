@@ -2,9 +2,33 @@ import { Request, Response } from 'express';
 import { v2 as cloudinary } from 'cloudinary';
 import axios from 'axios';
 import { v4 as uuidv4 } from 'uuid';
+import { z } from 'zod';
 import CropImage from '../models/CropImage';
-import DiseaseAnalysis from '../models/DiseaseAnalysis';
+import DiseaseAnalysis, { type ITopPrediction } from '../models/DiseaseAnalysis';
 import { dispatchCropHealthNotification } from '../services/notificationDispatcher';
+
+const clientAnalysisSchema = z.object({
+  detectionMode: z.enum(['leaf', 'produce']).optional(),
+  status: z.enum(['ok', 'crop_only', 'produce_only', 'uncertain', 'rejected']).optional(),
+  reasonCode: z.string().optional(),
+  predictedClass: z.string().optional(),
+  crop: z.string().optional(),
+  cropConfidence: z.number().min(0).max(100).optional(),
+  condition: z.string().optional(),
+  disease: z.string().min(1),
+  confidence: z.number().min(0).max(100),
+  severity: z.enum(['Low', 'Moderate', 'High', 'None']),
+  recommendation: z.string().min(1),
+  limitation: z.string().optional(),
+  isHealthy: z.boolean().optional(),
+  topPredictions: z.array(z.object({
+    predicted_class: z.string(),
+    confidence: z.number(),
+    crop: z.string(),
+    disease: z.string(),
+    is_healthy: z.boolean(),
+  })).optional(),
+});
 
 // Cloudinary is configured lazily inside the handler so that
 // dotenv has already populated process.env by the time it runs.
@@ -17,9 +41,9 @@ const _aiServiceUrl = process.env.AI_SERVICE_URL;
 let AI_SERVICE_URL: string | null = _aiServiceUrl ||
   (process.env.NODE_ENV !== 'production' ? 'http://localhost:8000' : null);
 
-if (AI_SERVICE_URL && AI_SERVICE_URL.includes('ngrok')) {
-  console.log('[CropController] Overriding ngrok AI_SERVICE_URL with production URL');
-  AI_SERVICE_URL = 'https://smartagri-ai.onrender.com';
+if (AI_SERVICE_URL && (AI_SERVICE_URL.includes('ngrok') || AI_SERVICE_URL === 'https://smartagri-ai.onrender.com')) {
+  console.log('[CropController] Overriding AI_SERVICE_URL with production URL');
+  AI_SERVICE_URL = 'https://smartagri-ai-78su.onrender.com';
 }
 
 /**
@@ -82,18 +106,44 @@ export const uploadAndAnalyzeCrop = async (req: Request, res: Response): Promise
       capturedAt: capturedAt ? new Date(capturedAt) : new Date(),
     });
 
-    // ── 3. Call Python AI service ─────────────────────────────────────────────
+    // ── 3. Use precomputed client prediction if provided, else call AI service ─
+    const detectionMode: 'leaf' | 'produce' =
+      req.body.detectionMode === 'produce' ? 'produce' : 'leaf';
+
     let aiResult: {
+      detectionMode?: 'leaf' | 'produce' | undefined;
+      status?: 'ok' | 'crop_only' | 'produce_only' | 'uncertain' | 'rejected' | undefined;
+      reasonCode?: string | undefined;
+      predictedClass?: string | undefined;
+      crop?: string | undefined;
+      cropConfidence?: number | undefined;
+      condition?: string | undefined;
       disease: string;
       confidence: number;
       severity: 'Low' | 'Moderate' | 'High' | 'None';
       recommendation: string;
+      limitation?: string | undefined;
+      isHealthy?: boolean | undefined;
+      topPredictions?: ITopPrediction[] | undefined;
       modelConfigured: boolean;
     };
 
-    if (!AI_SERVICE_URL) {
+    const parsedClientAnalysis = req.body.analysis
+      ? clientAnalysisSchema.safeParse(req.body.analysis)
+      : null;
+
+    if (parsedClientAnalysis?.success && (parsedClientAnalysis.data.disease !== 'Unknown' || parsedClientAnalysis.data.status)) {
+      aiResult = {
+        detectionMode,
+        ...parsedClientAnalysis.data,
+        modelConfigured: true,
+      };
+      console.log(`[CropController] Using client AI prediction: mode=${aiResult.detectionMode || 'leaf'}, status=${aiResult.status || 'ok'}, crop=${aiResult.crop || 'N/A'}, disease=${aiResult.disease}, confidence=${aiResult.confidence}%`);
+    } else if (!AI_SERVICE_URL) {
       console.error('[CropController] AI_SERVICE_URL environment variable is not set. Set it to the Render AI service URL.');
       aiResult = {
+        detectionMode,
+        status: 'uncertain',
         disease: 'Unknown',
         confidence: 0,
         severity: 'None',
@@ -102,13 +152,38 @@ export const uploadAndAnalyzeCrop = async (req: Request, res: Response): Promise
       };
     } else {
       try {
+        const expectedCrop = typeof req.body.expectedCrop === 'string' ? req.body.expectedCrop : undefined;
+        const aiEndpoint = detectionMode === 'produce' ? `${AI_SERVICE_URL}/predict/produce-url` : `${AI_SERVICE_URL}/predict`;
+        const isLocalAi = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(AI_SERVICE_URL);
         const aiResponse = await axios.post(
-          `${AI_SERVICE_URL}/predict`,
-          { imageUrl: uploadResult.secure_url },
-          { timeout: 30000 }  // 30s — enough for Phase3 MobileNetV2 inference
+          aiEndpoint,
+          { imageUrl: uploadResult.secure_url, ...(expectedCrop ? { expectedCrop } : {}) },
+          {
+            timeout: 120000,  // 120s — covers Render cold-start + model load
+            ...(isLocalAi ? { proxy: false as const } : {}),
+          }
         );
-        aiResult = { ...aiResponse.data, modelConfigured: true };
-        console.log(`[CropController] AI prediction OK: disease=${aiResponse.data.disease}, confidence=${aiResponse.data.confidence}%`);
+        const d = aiResponse.data;
+        aiResult = {
+          detectionMode: d.detection_mode === 'produce' ? 'produce' : detectionMode,
+          status: d.status,
+          reasonCode: d.reason_code ?? undefined,
+          predictedClass: d.predicted_class ?? undefined,
+          crop: d.produce ?? d.crop ?? undefined,
+          cropConfidence: typeof (d.produce_confidence ?? d.crop_confidence) === 'number'
+            ? (d.produce_confidence ?? d.crop_confidence)
+            : undefined,
+          condition: d.condition ?? undefined,
+          disease: d.disease ?? d.condition ?? 'Unknown',
+          confidence: d.confidence,
+          severity: d.severity,
+          recommendation: d.recommendation,
+          limitation: d.limitation ?? undefined,
+          isHealthy: typeof d.is_healthy === 'boolean' ? d.is_healthy : undefined,
+          topPredictions: Array.isArray(d.top_3) ? d.top_3 : undefined,
+          modelConfigured: true,
+        };
+        console.log(`[CropController] AI prediction OK: mode=${aiResult.detectionMode}, status=${aiResult.status || 'ok'}, crop=${aiResult.crop || 'N/A'}, disease=${aiResult.disease}, confidence=${aiResult.confidence}%`);
       } catch (aiError: any) {
         // Categorize the failure — NEVER fabricate AI results
         const isTimeout = aiError.code === 'ECONNABORTED' || aiError.message?.includes('timeout');
@@ -133,6 +208,8 @@ export const uploadAndAnalyzeCrop = async (req: Request, res: Response): Promise
         }
 
         aiResult = {
+          detectionMode,
+          status: 'uncertain',
           disease: 'Unknown',
           confidence: 0,
           severity: 'None',
@@ -146,15 +223,33 @@ export const uploadAndAnalyzeCrop = async (req: Request, res: Response): Promise
     await DiseaseAnalysis.create({
       imageId,
       ownerId: userId,
+      detectionMode: aiResult.detectionMode ?? detectionMode,
+      ...(aiResult.status ? { status: aiResult.status } : {}),
+      ...(aiResult.reasonCode ? { reasonCode: aiResult.reasonCode } : {}),
+      ...(aiResult.predictedClass ? { predictedClass: aiResult.predictedClass } : {}),
+      ...(aiResult.crop ? { crop: aiResult.crop } : {}),
+      ...(typeof aiResult.cropConfidence === 'number' ? { cropConfidence: aiResult.cropConfidence } : {}),
+      ...(aiResult.condition ? { condition: aiResult.condition } : {}),
       disease: aiResult.disease,
       confidence: aiResult.confidence,
       severity: aiResult.severity,
       recommendation: aiResult.recommendation,
+      ...(aiResult.limitation ? { limitation: aiResult.limitation } : {}),
+      ...(typeof aiResult.isHealthy === 'boolean' ? { isHealthy: aiResult.isHealthy } : {}),
+      ...(aiResult.topPredictions ? { topPredictions: aiResult.topPredictions } : {}),
       analyzedAt: new Date(),
     });
 
     // ── 5. Dispatch crop health notification via FCM ──────────────────────────
-    if (aiResult.modelConfigured && aiResult.disease !== 'Healthy' && aiResult.severity !== 'None') {
+    const isConfirmedDisease =
+      aiResult.modelConfigured &&
+      (!aiResult.status || aiResult.status === 'ok') &&
+      aiResult.disease !== 'Healthy' &&
+      aiResult.disease !== 'Unknown' &&
+      aiResult.disease !== 'Uncertain' &&
+      aiResult.severity !== 'None';
+
+    if (isConfirmedDisease) {
       // Fire-and-forget — never blocks response to the Android app
       dispatchCropHealthNotification(userId, {
         disease: aiResult.disease,
@@ -171,15 +266,84 @@ export const uploadAndAnalyzeCrop = async (req: Request, res: Response): Promise
       imageId,
       imageUrl: uploadResult.secure_url,
       capturedAt: new Date(),
+      detectionMode: aiResult.detectionMode ?? detectionMode,
+      ...(aiResult.status ? { status: aiResult.status } : {}),
+      ...(aiResult.reasonCode ? { reasonCode: aiResult.reasonCode } : {}),
+      ...(aiResult.predictedClass ? { predictedClass: aiResult.predictedClass } : {}),
+      ...(aiResult.crop ? { crop: aiResult.crop } : {}),
+      ...(typeof aiResult.cropConfidence === 'number' ? { cropConfidence: aiResult.cropConfidence } : {}),
+      ...(aiResult.condition ? { condition: aiResult.condition } : {}),
       disease: aiResult.disease,
       confidence: aiResult.confidence,
       severity: aiResult.severity,
       recommendation: aiResult.recommendation,
+      ...(aiResult.limitation ? { limitation: aiResult.limitation } : {}),
+      ...(typeof aiResult.isHealthy === 'boolean' ? { isHealthy: aiResult.isHealthy } : {}),
+      ...(aiResult.topPredictions ? { topPredictions: aiResult.topPredictions } : {}),
       modelConfigured: aiResult.modelConfigured,
     });
   } catch (error: any) {
     console.error('[CropController] Error:', error?.message || error);
     res.status(500).json({ message: 'Server error during crop analysis', error: error?.message });
+  }
+};
+
+/**
+ * PATCH /api/crop/history/:imageId
+ * Updates the saved AI analysis for an existing crop image owned by the user.
+ */
+export const updateCropAnalysis = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = (req as any).user?.id || (req as any).user?._id;
+    const rawImageId = req.params.imageId;
+    const imageId = Array.isArray(rawImageId) ? rawImageId[0] : rawImageId;
+    if (!imageId) {
+      res.status(400).json({ message: 'Invalid imageId' });
+      return;
+    }
+
+    const parsed = clientAnalysisSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ message: 'Invalid analysis payload', errors: parsed.error.flatten() });
+      return;
+    }
+
+    const image = await CropImage.findOne({ imageId, ownerId: userId }).lean();
+    if (!image) {
+      res.status(404).json({ message: 'Crop scan record not found' });
+      return;
+    }
+
+    const data = parsed.data;
+    const analysis = await DiseaseAnalysis.findOneAndUpdate(
+      { imageId },
+      {
+        $set: {
+          ownerId: userId,
+          ...(data.detectionMode !== undefined ? { detectionMode: data.detectionMode } : {}),
+          ...(data.status !== undefined ? { status: data.status } : {}),
+          ...(data.reasonCode !== undefined ? { reasonCode: data.reasonCode } : {}),
+          ...(data.predictedClass !== undefined ? { predictedClass: data.predictedClass } : {}),
+          ...(data.crop !== undefined ? { crop: data.crop } : {}),
+          ...(data.cropConfidence !== undefined ? { cropConfidence: data.cropConfidence } : {}),
+          ...(data.condition !== undefined ? { condition: data.condition } : {}),
+          disease: data.disease,
+          confidence: data.confidence,
+          severity: data.severity,
+          recommendation: data.recommendation,
+          ...(data.limitation !== undefined ? { limitation: data.limitation } : {}),
+          ...(data.isHealthy !== undefined ? { isHealthy: data.isHealthy } : {}),
+          ...(data.topPredictions !== undefined ? { topPredictions: data.topPredictions } : {}),
+          analyzedAt: new Date(),
+        },
+      },
+      { new: true, upsert: true }
+    ).lean();
+
+    res.json({ imageId, analysis });
+  } catch (error) {
+    console.error('[CropController] Update analysis error:', error);
+    res.status(500).json({ message: 'Server error', error });
   }
 };
 

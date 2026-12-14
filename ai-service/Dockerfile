@@ -30,12 +30,22 @@ RUN pip install --no-cache-dir \
 # Large files (27MB .keras) are cached separately from application code.
 # Model files change infrequently; code changes do not invalidate the model layer.
 COPY models/plant_disease_savedmodel ./models/plant_disease_savedmodel
+COPY models/plant_disease_ood_savedmodel ./models/plant_disease_ood_savedmodel
+COPY models/ood_prototypes.npz ./models/
 COPY models/plant_disease_class_names.json ./models/
 COPY models/plant_disease_model_metadata.json ./models/
+COPY models/inference_thresholds.json ./models/
+COPY models/produce_ood_savedmodel ./models/produce_ood_savedmodel
+COPY models/produce_ood_prototypes.npz ./models/
+COPY models/produce_class_names.json ./models/
+COPY models/produce_thresholds.json ./models/
+COPY data ./data
 
 # Copy application source
 COPY main.py .
 COPY plant_disease_predictor.py .
+COPY produce_predictor.py .
+COPY image_quality.py .
 
 # Expose port — Render injects $PORT at runtime, defaulting to 8000
 EXPOSE 8000

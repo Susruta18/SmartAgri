@@ -12,11 +12,17 @@ const updateIpSchema = z.object({
  */
 export const getDeviceDetails = async (req: Request, res: Response): Promise<void> => {
   try {
+    const userId = (req as any).user?.id || (req as any).user?._id;
     const { deviceId } = req.params;
     const device = await (DeviceModel as any).findOne({ deviceId }).lean();
 
     if (!device) {
       res.status(404).json({ message: 'Device not found' });
+      return;
+    }
+
+    if (device.ownerId.toString() !== userId.toString()) {
+      res.status(403).json({ message: 'Access denied: Device belongs to another user' });
       return;
     }
 
@@ -40,6 +46,7 @@ export const getDeviceDetails = async (req: Request, res: Response): Promise<voi
  */
 export const updateDeviceIp = async (req: Request, res: Response): Promise<void> => {
   try {
+    const userId = (req as any).user?.id || (req as any).user?._id;
     const { deviceId } = req.params;
 
     const parsed = updateIpSchema.safeParse(req.body);
@@ -50,16 +57,19 @@ export const updateDeviceIp = async (req: Request, res: Response): Promise<void>
 
     const { ipAddress } = parsed.data;
 
-    const device = await (DeviceModel as any).findOneAndUpdate(
-      { deviceId },
-      { ipAddress },
-      { new: true, upsert: false } // Do not upsert, as it requires an ownerId
-    );
-
+    let device = await (DeviceModel as any).findOne({ deviceId });
     if (!device) {
       res.status(404).json({ message: 'Device not found in the database. Please register the device first.' });
       return;
     }
+
+    if (device.ownerId.toString() !== userId.toString()) {
+      res.status(403).json({ message: 'Access denied: Device belongs to another user' });
+      return;
+    }
+
+    device.ipAddress = ipAddress;
+    await device.save();
 
     res.json({
       message: 'Device IP address updated successfully',

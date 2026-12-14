@@ -17,24 +17,24 @@
 - Applied using weights computed exclusively from training split.
 
 ## 6. Phase 1 & 7. Phase 2 Training
-- Phase 1 (Frozen Base): 15 epochs
-- Phase 2 (Fine-tuning last 30 layers): 30 epochs
+- Phase 1 (Frozen Base): 2 epochs
+- Phase 2 (Fine-tuning last 30 layers): 1 epochs
 
 ## 8. Best Validation Performance
-- Validation Loss: 1.0253
-- Validation Accuracy: 0.7812
+- Validation Loss: 3.8421
+- Validation Accuracy: 0.0063
 
 ## 9. Final Test Performance
-- Accuracy: 0.7946
-- Macro Precision: 0.7751
-- Macro Recall: 0.7594
-- Macro F1: 0.7299
+- Accuracy: 0.4566
+- Macro Precision: 0.4093
+- Macro Recall: 0.3449
+- Macro F1: 0.2988
 
 ## 10. Minority-class Performance
 ### Potato___healthy
-- Precision: 0.3103
-- Recall: 0.5625
-- F1: 0.4000
+- Precision: 0.0000
+- Recall: 0.0000
+- F1: 0.0000
 - Support: 16.0
 
 ## Limitations & Recommendations
