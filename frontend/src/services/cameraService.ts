@@ -180,7 +180,7 @@ export async function normalizeImageForInference(
 
     const w = img.naturalWidth || img.width;
     const h = img.naturalHeight || img.height;
-    if (w > 0 && h > 0 && (Math.max(w, h) > maxSide || srcBlob.size > 600_000)) {
+    if (w > 0 && h > 0 && (Math.max(w, h) > maxSide || srcBlob.size > 1_200_000)) {
       const scale = Math.min(1, maxSide / Math.max(w, h));
       const tw = Math.max(1, Math.round(w * scale));
       const th = Math.max(1, Math.round(h * scale));

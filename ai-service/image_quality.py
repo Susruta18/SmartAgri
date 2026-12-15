@@ -214,3 +214,28 @@ def build_diagnostics(
         **({"condition_confidence": round(float(condition_confidence), 2)} if condition_confidence is not None else {}),
         **({"condition_threshold": round(float(condition_threshold) * 100.0, 1)} if condition_threshold is not None else {}),
     }
+
+
+def apply_verification_note(
+    verification: Optional[dict],
+    *,
+    uncertain: bool,
+    predicted_label: str,
+    predicted_conf_pct: float,
+    min_threshold_pct: float,
+    item_word: str,
+) -> None:
+    """Populate user-facing crop_verification note across uncertain, partial, and confirmed paths."""
+    if not verification or not verification.get("supported") or verification.get("matches_prediction"):
+        return
+    if uncertain:
+        verification["note"] = (
+            f"Verification ({verification['expected_crop']}): visual match for "
+            f"{verification['expected_crop']} was {verification['expected_crop_confidence']}%, "
+            f"below the {round(min_threshold_pct)}% automatic reliability threshold. Result remains Uncertain."
+        )
+    else:
+        verification["note"] = (
+            f"Selected {item_word} ({verification['expected_crop']}) differs from visual identification "
+            f"({predicted_label}, {round(predicted_conf_pct, 1)}%). Please verify the photo."
+        )

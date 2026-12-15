@@ -20,7 +20,14 @@ from typing import Optional
 import numpy as np
 from PIL import Image
 
-from image_quality import assess_quality, build_diagnostics, center_square_crop, decode_image, DEFAULT_THRESHOLDS
+from image_quality import (
+    apply_verification_note,
+    assess_quality,
+    build_diagnostics,
+    center_square_crop,
+    decode_image,
+    DEFAULT_THRESHOLDS,
+)
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_INFO_PATH = os.path.join(_HERE, "data", "disease_info.json")
@@ -297,6 +304,14 @@ class PlantDiseasePredictor:
             }
 
         if ood_cos_sim is not None and ood_cos_sim < t.get("ood_cos_min", 0.58):
+            apply_verification_note(
+                verification,
+                uncertain=True,
+                predicted_label=crop_display,
+                predicted_conf_pct=crop_conf * 100.0,
+                min_threshold_pct=t["crop_min"] * 100.0,
+                item_word="crop",
+            )
             ood_min = t.get("ood_cos_min", 0.58)
             diag_msg = (
                 f"{OOD_MESSAGE} (Visual similarity {ood_cos_sim:.2f} is below the {ood_min:.2f} in-domain gate.)"
@@ -326,6 +341,14 @@ class PlantDiseasePredictor:
             }
 
         if crop_conf < t["crop_min"]:
+            apply_verification_note(
+                verification,
+                uncertain=True,
+                predicted_label=crop_display,
+                predicted_conf_pct=crop_conf * 100.0,
+                min_threshold_pct=t["crop_min"] * 100.0,
+                item_word="crop",
+            )
             diag_msg = (
                 f"{UNCERTAIN_MESSAGE} (Crop confidence {round(crop_conf * 100.0, 1)}% is below the "
                 f"{round(t['crop_min'] * 100.0)}% threshold.)"
@@ -357,6 +380,14 @@ class PlantDiseasePredictor:
             }
 
         if p1 < t["conf_min"] or (len(order) > 1 and (p1 - p2) < t["margin_min"]):
+            apply_verification_note(
+                verification,
+                uncertain=False,
+                predicted_label=crop_display,
+                predicted_conf_pct=crop_conf * 100.0,
+                min_threshold_pct=t["crop_min"] * 100.0,
+                item_word="crop",
+            )
             diag_msg = (
                 f"Identified crop {crop_display} ({round(crop_conf * 100.0, 1)}%), but disease evidence is split "
                 f"({round(p1 * 100.0, 1)}% vs {round(p2 * 100.0, 1)}%)."
@@ -390,11 +421,14 @@ class PlantDiseasePredictor:
         entry = self._class_entry(best, p1)
         info = self._info.get("classes", {}).get(self._class_names[best], {})
         message = self._info.get("healthy_message") if entry["is_healthy"] else info.get("summary")
-        if verification and verification.get("supported") and not verification.get("matches_prediction"):
-            verification["note"] = (
-                f"Selected crop ({verification['expected_crop']}) differs from visual identification "
-                f"({crop_display}, {round(crop_conf * 100.0, 1)}%). Please verify the leaf photo."
-            )
+        apply_verification_note(
+            verification,
+            uncertain=False,
+            predicted_label=crop_display,
+            predicted_conf_pct=crop_conf * 100.0,
+            min_threshold_pct=t["crop_min"] * 100.0,
+            item_word="crop",
+        )
 
         return {
             **base,

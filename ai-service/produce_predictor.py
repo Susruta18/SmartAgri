@@ -19,7 +19,14 @@ from typing import Optional
 import numpy as np
 from PIL import Image
 
-from image_quality import assess_quality, build_diagnostics, center_square_crop, decode_image, DEFAULT_THRESHOLDS
+from image_quality import (
+    apply_verification_note,
+    assess_quality,
+    build_diagnostics,
+    center_square_crop,
+    decode_image,
+    DEFAULT_THRESHOLDS,
+)
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_INFO_PATH = os.path.join(_HERE, "data", "produce_info.json")
@@ -294,6 +301,14 @@ class ProducePredictor:
             }
 
         if ood_cos_sim is not None and ood_cos_sim < t.get("ood_cos_min", 0.52):
+            apply_verification_note(
+                verification,
+                uncertain=True,
+                predicted_label=prod_display,
+                predicted_conf_pct=prod_conf * 100.0,
+                min_threshold_pct=t["produce_min"] * 100.0,
+                item_word="produce",
+            )
             ood_min = t.get("ood_cos_min", 0.52)
             diag_msg = (
                 f"{OOD_MESSAGE} (Visual similarity {ood_cos_sim:.2f} is below the {ood_min:.2f} in-domain gate.)"
@@ -326,6 +341,14 @@ class ProducePredictor:
             }
 
         if prod_conf < t["produce_min"]:
+            apply_verification_note(
+                verification,
+                uncertain=True,
+                predicted_label=prod_display,
+                predicted_conf_pct=prod_conf * 100.0,
+                min_threshold_pct=t["produce_min"] * 100.0,
+                item_word="produce",
+            )
             diag_msg = (
                 f"{UNCERTAIN_MESSAGE} (Top produce category confidence {round(prod_conf * 100.0, 1)}% is below "
                 f"the {round(t['produce_min'] * 100.0)}% requirement, so no produce category was assigned.)"
@@ -360,6 +383,14 @@ class ProducePredictor:
             }
 
         if p1 < t["conf_min"] or (len(order) > 1 and (p1 - p2) < t["margin_min"]):
+            apply_verification_note(
+                verification,
+                uncertain=False,
+                predicted_label=prod_display,
+                predicted_conf_pct=prod_conf * 100.0,
+                min_threshold_pct=t["produce_min"] * 100.0,
+                item_word="produce",
+            )
             diag_msg = (
                 f"Identified as {prod_display} ({round(prod_conf * 100.0, 1)}%), but Healthy vs. Rotten scores are "
                 f"too close or low ({round(p1 * 100.0, 1)}% vs {round(p2 * 100.0, 1)}%)."
@@ -394,11 +425,14 @@ class ProducePredictor:
         entry = self._class_entry(best, p1)
         info = self._info.get("classes", {}).get(self._class_names[best], {})
         message = self._info.get("healthy_message") if entry["is_healthy"] else info.get("summary")
-        if verification and verification.get("supported") and not verification.get("matches_prediction"):
-            verification["note"] = (
-                f"Selected produce ({verification['expected_crop']}) differs from visual identification "
-                f"({prod_display}, {round(prod_conf * 100.0, 1)}%). Please verify the photo."
-            )
+        apply_verification_note(
+            verification,
+            uncertain=False,
+            predicted_label=prod_display,
+            predicted_conf_pct=prod_conf * 100.0,
+            min_threshold_pct=t["produce_min"] * 100.0,
+            item_word="produce",
+        )
 
         return {
             **base,
