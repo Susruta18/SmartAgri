@@ -109,6 +109,21 @@ export interface QualityMetrics {
   warnings?: string[];
 }
 
+export interface DiagnosticSummary {
+  cause: string;
+  cause_label: string;
+  explanation: string;
+  next_step?: string;
+  quality_ok?: boolean;
+  ood_passed?: boolean;
+  ood_similarity?: number;
+  ood_threshold?: number;
+  category_confidence?: number;
+  category_threshold?: number;
+  condition_confidence?: number;
+  condition_threshold?: number;
+}
+
 export interface CropVerification {
   expected_crop: string;
   expected_crop_key?: string;
@@ -142,6 +157,7 @@ export interface PredictionResult {
   limitation?: string | null;
   disclaimer?: string | null;
   quality?: QualityMetrics;
+  diagnostics?: DiagnosticSummary;
   crop_verification?: CropVerification;
   best_guess_crop?: string;
   best_guess_confidence?: number;

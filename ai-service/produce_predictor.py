@@ -19,7 +19,7 @@ from typing import Optional
 import numpy as np
 from PIL import Image
 
-from image_quality import assess_quality, center_square_crop, decode_image, DEFAULT_THRESHOLDS
+from image_quality import assess_quality, build_diagnostics, center_square_crop, decode_image, DEFAULT_THRESHOLDS
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_INFO_PATH = os.path.join(_HERE, "data", "produce_info.json")
@@ -265,11 +265,12 @@ class ProducePredictor:
         }
 
         if expected_key == "__unsupported__":
+            msg = f"'{expected_produce}' is not supported. Supported produce: {supported_list}."
             return {
                 **base,
                 "status": "uncertain",
                 "reason_code": "unsupported_produce",
-                "message": f"'{expected_produce}' is not supported. Supported produce: {supported_list}.",
+                "message": msg,
                 "produce": None,
                 "produce_key": None,
                 "crop": None,
@@ -280,9 +281,23 @@ class ProducePredictor:
                 "is_healthy": False,
                 "confidence": round(float(probs.max()) * 100.0, 2),
                 "top_3": [],
+                "diagnostics": build_diagnostics(
+                    mode="produce",
+                    status="uncertain",
+                    reason_code="unsupported_produce",
+                    message=msg,
+                    ood_similarity=ood_cos_sim,
+                    ood_threshold=t.get("ood_cos_min"),
+                    category_confidence=prod_conf * 100.0,
+                    category_threshold=t["produce_min"],
+                ),
             }
 
         if ood_cos_sim is not None and ood_cos_sim < t.get("ood_cos_min", 0.52):
+            ood_min = t.get("ood_cos_min", 0.52)
+            diag_msg = (
+                f"{OOD_MESSAGE} (Visual similarity {ood_cos_sim:.2f} is below the {ood_min:.2f} in-domain gate.)"
+            )
             return {
                 **base,
                 "status": "uncertain",
@@ -298,9 +313,23 @@ class ProducePredictor:
                 "is_healthy": False,
                 "confidence": round(float(probs.max()) * 100.0, 2),
                 "top_3": [],
+                "diagnostics": build_diagnostics(
+                    mode="produce",
+                    status="uncertain",
+                    reason_code="out_of_distribution",
+                    message=diag_msg,
+                    ood_similarity=ood_cos_sim,
+                    ood_threshold=ood_min,
+                    category_confidence=prod_conf * 100.0,
+                    category_threshold=t["produce_min"],
+                ),
             }
 
         if prod_conf < t["produce_min"]:
+            diag_msg = (
+                f"{UNCERTAIN_MESSAGE} (Top produce category confidence {round(prod_conf * 100.0, 1)}% is below "
+                f"the {round(t['produce_min'] * 100.0)}% requirement, so no produce category was assigned.)"
+            )
             return {
                 **base,
                 "status": "uncertain",
@@ -318,9 +347,23 @@ class ProducePredictor:
                 "best_guess_crop": prod_display,
                 "best_guess_confidence": round(float(probs.max()) * 100.0, 2),
                 "top_3": [],
+                "diagnostics": build_diagnostics(
+                    mode="produce",
+                    status="uncertain",
+                    reason_code="low_produce_confidence",
+                    message=diag_msg,
+                    ood_similarity=ood_cos_sim,
+                    ood_threshold=t.get("ood_cos_min"),
+                    category_confidence=prod_conf * 100.0,
+                    category_threshold=t["produce_min"],
+                ),
             }
 
         if p1 < t["conf_min"] or (len(order) > 1 and (p1 - p2) < t["margin_min"]):
+            diag_msg = (
+                f"Identified as {prod_display} ({round(prod_conf * 100.0, 1)}%), but Healthy vs. Rotten scores are "
+                f"too close or low ({round(p1 * 100.0, 1)}% vs {round(p2 * 100.0, 1)}%)."
+            )
             return {
                 **base,
                 "status": "produce_only",
@@ -334,6 +377,18 @@ class ProducePredictor:
                 "top_3": alternatives,
                 "candidates": alternatives,
                 "limitation": self._info.get("produces", {}).get(prod_key, {}).get("limitation"),
+                "diagnostics": build_diagnostics(
+                    mode="produce",
+                    status="produce_only",
+                    reason_code="low_condition_confidence",
+                    message=diag_msg,
+                    ood_similarity=ood_cos_sim,
+                    ood_threshold=t.get("ood_cos_min"),
+                    category_confidence=prod_conf * 100.0,
+                    category_threshold=t["produce_min"],
+                    condition_confidence=p1 * 100.0,
+                    condition_threshold=t["conf_min"],
+                ),
             }
 
         entry = self._class_entry(best, p1)
@@ -354,6 +409,18 @@ class ProducePredictor:
             "top_3": alternatives,
             "info": info,
             "limitation": info.get("limitation"),
+            "diagnostics": build_diagnostics(
+                mode="produce",
+                status="ok",
+                reason_code=None,
+                message=f"Confirmed {prod_display} ({entry['condition']}) at {round(p1 * 100.0, 1)}% confidence.",
+                ood_similarity=ood_cos_sim,
+                ood_threshold=t.get("ood_cos_min"),
+                category_confidence=prod_conf * 100.0,
+                category_threshold=t["produce_min"],
+                condition_confidence=p1 * 100.0,
+                condition_threshold=t["conf_min"],
+            ),
         }
 
     def analyze(self, image_bytes: bytes, expected_produce: Optional[str] = None) -> dict:
@@ -382,6 +449,12 @@ class ProducePredictor:
                 "confidence": 0.0,
                 "top_3": [],
                 "quality": quality,
+                "diagnostics": build_diagnostics(
+                    mode="produce",
+                    status="rejected",
+                    reason_code=q.reason_code,
+                    message=q.message,
+                ),
             }
 
         probs, ood_cos = self.predict_with_features(img)

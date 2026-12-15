@@ -12,6 +12,7 @@ Endpoints:
   POST /predict/plant-disease - File upload prediction (with quality + confidence gates)
 """
 
+import gc
 import json
 import logging
 import os
@@ -59,6 +60,19 @@ _model_lock = threading.Lock()
 produce_predictor: ProducePredictor | None = None
 produce_load_error: str | None = None
 _produce_lock = threading.Lock()
+_infer_lock = threading.Lock()
+_infer_count = 0
+
+
+def _run_serialized_inference(predictor, image_bytes: bytes, **kwargs) -> dict:
+    """Serialize TensorFlow inference calls to keep peak RSS bounded on Render 512MB instances."""
+    global _infer_count
+    with _infer_lock:
+        result = predictor.analyze(image_bytes, **kwargs)
+        _infer_count += 1
+        if _infer_count % 10 == 0:
+            gc.collect()
+        return result
 
 
 def _get_or_load_model() -> PlantDiseasePredictor | None:
@@ -92,6 +106,7 @@ def _get_or_load_model() -> PlantDiseasePredictor | None:
             predictor.load()
             plant_disease_predictor = predictor
             model_load_error = None
+            gc.collect()
             logger.info(f"[Model] Model '{PHASE3_MODEL_NAME}' loaded successfully.")
             return plant_disease_predictor
         except Exception as e:
@@ -137,6 +152,7 @@ def _get_or_load_produce_model() -> ProducePredictor | None:
             predictor.load()
             produce_predictor = predictor
             produce_load_error = None
+            gc.collect()
             logger.info(f"[ProduceModel] Model '{PRODUCE_MODEL_NAME}' loaded successfully.")
             return produce_predictor
         except Exception as e:
@@ -390,7 +406,7 @@ async def predict_disease_by_url(request: PredictByUrlRequest):
         )
 
     try:
-        result = predictor.analyze(image_bytes, expected_crop=request.expectedCrop)
+        result = _run_serialized_inference(predictor, image_bytes, expected_crop=request.expectedCrop)
     except ValueError as ve:
         raise HTTPException(status_code=400, detail={"error": "Invalid image", "message": str(ve)})
     except Exception as e:
@@ -424,7 +440,7 @@ async def predict_plant_disease(
         )
 
     try:
-        result = predictor.analyze(image_bytes, expected_crop=expected_crop)
+        result = _run_serialized_inference(predictor, image_bytes, expected_crop=expected_crop)
         logger.info(
             f"[/predict/plant-disease] status={result.get('status')} "
             f"crop={result.get('crop')} class={result.get('predicted_class')} "
@@ -457,7 +473,7 @@ async def predict_produce_by_url(request: PredictByUrlRequest):
         raise HTTPException(status_code=400, detail={"error": "Failed to download image", "message": str(e)})
 
     try:
-        result = predictor.analyze(image_bytes, expected_produce=request.expectedCrop)
+        result = _run_serialized_inference(predictor, image_bytes, expected_produce=request.expectedCrop)
     except ValueError as ve:
         raise HTTPException(status_code=400, detail={"error": "Invalid image", "message": str(ve)})
     except Exception as e:
@@ -481,7 +497,7 @@ async def predict_produce(
             detail=f"Produce AI model is not available. Reason: {produce_load_error or 'Unknown'}.",
         )
     try:
-        result = predictor.analyze(image_bytes, expected_produce=expected_produce or expected_crop)
+        result = _run_serialized_inference(predictor, image_bytes, expected_produce=expected_produce or expected_crop)
         logger.info(
             f"[/predict/produce] status={result.get('status')} "
             f"produce={result.get('produce')} condition={result.get('condition')} "

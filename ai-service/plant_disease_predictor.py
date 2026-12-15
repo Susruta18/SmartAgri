@@ -20,7 +20,7 @@ from typing import Optional
 import numpy as np
 from PIL import Image
 
-from image_quality import assess_quality, center_square_crop, decode_image, DEFAULT_THRESHOLDS
+from image_quality import assess_quality, build_diagnostics, center_square_crop, decode_image, DEFAULT_THRESHOLDS
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_INFO_PATH = os.path.join(_HERE, "data", "disease_info.json")
@@ -267,15 +267,16 @@ class PlantDiseasePredictor:
         }
 
         if expected_key == "__unsupported__":
+            msg = (
+                f"'{expected_crop}' is not supported by the current model. "
+                "Supported crops: Apple, Blueberry, Cherry, Corn, Grape, Orange, Peach, "
+                "Bell Pepper, Potato, Raspberry, Soybean, Squash, Strawberry, Tomato."
+            )
             return {
                 **base,
                 "status": "uncertain",
                 "reason_code": "unsupported_crop",
-                "message": (
-                    f"'{expected_crop}' is not supported by the current model. "
-                    "Supported crops: Apple, Blueberry, Cherry, Corn, Grape, Orange, Peach, "
-                    "Bell Pepper, Potato, Raspberry, Soybean, Squash, Strawberry, Tomato."
-                ),
+                "message": msg,
                 "crop": None,
                 "crop_key": None,
                 "predicted_class": None,
@@ -283,9 +284,23 @@ class PlantDiseasePredictor:
                 "is_healthy": False,
                 "confidence": round(float(probs.max()) * 100.0, 2),
                 "top_3": [],
+                "diagnostics": build_diagnostics(
+                    mode="leaf",
+                    status="uncertain",
+                    reason_code="unsupported_crop",
+                    message=msg,
+                    ood_similarity=ood_cos_sim,
+                    ood_threshold=t.get("ood_cos_min"),
+                    category_confidence=crop_conf * 100.0,
+                    category_threshold=t["crop_min"],
+                ),
             }
 
         if ood_cos_sim is not None and ood_cos_sim < t.get("ood_cos_min", 0.58):
+            ood_min = t.get("ood_cos_min", 0.58)
+            diag_msg = (
+                f"{OOD_MESSAGE} (Visual similarity {ood_cos_sim:.2f} is below the {ood_min:.2f} in-domain gate.)"
+            )
             return {
                 **base,
                 "status": "uncertain",
@@ -298,9 +313,23 @@ class PlantDiseasePredictor:
                 "is_healthy": False,
                 "confidence": round(float(probs.max()) * 100.0, 2),
                 "top_3": [],
+                "diagnostics": build_diagnostics(
+                    mode="leaf",
+                    status="uncertain",
+                    reason_code="out_of_distribution",
+                    message=diag_msg,
+                    ood_similarity=ood_cos_sim,
+                    ood_threshold=ood_min,
+                    category_confidence=crop_conf * 100.0,
+                    category_threshold=t["crop_min"],
+                ),
             }
 
         if crop_conf < t["crop_min"]:
+            diag_msg = (
+                f"{UNCERTAIN_MESSAGE} (Crop confidence {round(crop_conf * 100.0, 1)}% is below the "
+                f"{round(t['crop_min'] * 100.0)}% threshold.)"
+            )
             return {
                 **base,
                 "status": "uncertain",
@@ -315,9 +344,23 @@ class PlantDiseasePredictor:
                 "best_guess_crop": crop_display,
                 "best_guess_confidence": round(float(probs.max()) * 100.0, 2),
                 "top_3": [],
+                "diagnostics": build_diagnostics(
+                    mode="leaf",
+                    status="uncertain",
+                    reason_code="low_crop_confidence",
+                    message=diag_msg,
+                    ood_similarity=ood_cos_sim,
+                    ood_threshold=t.get("ood_cos_min"),
+                    category_confidence=crop_conf * 100.0,
+                    category_threshold=t["crop_min"],
+                ),
             }
 
         if p1 < t["conf_min"] or (len(order) > 1 and (p1 - p2) < t["margin_min"]):
+            diag_msg = (
+                f"Identified crop {crop_display} ({round(crop_conf * 100.0, 1)}%), but disease evidence is split "
+                f"({round(p1 * 100.0, 1)}% vs {round(p2 * 100.0, 1)}%)."
+            )
             return {
                 **base,
                 "status": "crop_only",
@@ -330,6 +373,18 @@ class PlantDiseasePredictor:
                 "top_3": alternatives,
                 "candidates": alternatives,
                 "limitation": self._info.get("crops", {}).get(crop_key, {}).get("limitation"),
+                "diagnostics": build_diagnostics(
+                    mode="leaf",
+                    status="crop_only",
+                    reason_code="low_disease_confidence",
+                    message=diag_msg,
+                    ood_similarity=ood_cos_sim,
+                    ood_threshold=t.get("ood_cos_min"),
+                    category_confidence=crop_conf * 100.0,
+                    category_threshold=t["crop_min"],
+                    condition_confidence=p1 * 100.0,
+                    condition_threshold=t["conf_min"],
+                ),
             }
 
         entry = self._class_entry(best, p1)
@@ -350,6 +405,18 @@ class PlantDiseasePredictor:
             "top_3": alternatives,
             "info": info,
             "limitation": info.get("limitation"),
+            "diagnostics": build_diagnostics(
+                mode="leaf",
+                status="ok",
+                reason_code=None,
+                message=f"Confirmed {crop_display} ({entry['disease']}) at {round(p1 * 100.0, 1)}% confidence.",
+                ood_similarity=ood_cos_sim,
+                ood_threshold=t.get("ood_cos_min"),
+                category_confidence=crop_conf * 100.0,
+                category_threshold=t["crop_min"],
+                condition_confidence=p1 * 100.0,
+                condition_threshold=t["conf_min"],
+            ),
         }
 
     # ------------------------------------------------------------------ public API
@@ -376,6 +443,12 @@ class PlantDiseasePredictor:
                 "confidence": 0.0,
                 "top_3": [],
                 "quality": quality,
+                "diagnostics": build_diagnostics(
+                    mode="leaf",
+                    status="rejected",
+                    reason_code=q.reason_code,
+                    message=q.message,
+                ),
             }
 
         probs, ood_cos = self.predict_with_features(img)

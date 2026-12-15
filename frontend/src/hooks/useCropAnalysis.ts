@@ -17,6 +17,7 @@ import {
   predictProduce,
   type CropVerification,
   type DetectionMode,
+  type DiagnosticSummary,
   type DiseaseInfoEntry,
   type ProduceInfoEntry,
   type PredictionCandidate,
@@ -44,6 +45,7 @@ export interface CropAnalysisDetails {
   limitation?: string | null;
   disclaimer?: string | null;
   quality?: QualityMetrics;
+  diagnostics?: DiagnosticSummary;
   cropVerification?: CropVerification;
   analyzedAt?: string;
 }
@@ -113,6 +115,7 @@ export function mapPredictionToAnalysis(aiResult: PredictionResult): CropAnalysi
       limitation: aiResult.limitation ?? null,
       disclaimer: aiResult.disclaimer ?? defaultDisclaimer,
       quality: aiResult.quality,
+      diagnostics: aiResult.diagnostics,
       cropVerification: aiResult.crop_verification,
       analyzedAt,
     };
@@ -143,6 +146,7 @@ export function mapPredictionToAnalysis(aiResult: PredictionResult): CropAnalysi
       limitation: aiResult.limitation ?? null,
       disclaimer: aiResult.disclaimer ?? defaultDisclaimer,
       quality: aiResult.quality,
+      diagnostics: aiResult.diagnostics,
       cropVerification: aiResult.crop_verification,
       analyzedAt,
     };
@@ -184,6 +188,7 @@ export function mapPredictionToAnalysis(aiResult: PredictionResult): CropAnalysi
       limitation: aiResult.limitation ?? produceInfo?.limitation ?? null,
       disclaimer: aiResult.disclaimer ?? PRODUCE_DISCLAIMER,
       quality: aiResult.quality,
+      diagnostics: aiResult.diagnostics,
       cropVerification: aiResult.crop_verification,
       analyzedAt,
     };
@@ -226,6 +231,7 @@ export function mapPredictionToAnalysis(aiResult: PredictionResult): CropAnalysi
     limitation: aiResult.limitation ?? info?.limitation ?? null,
     disclaimer: aiResult.disclaimer ?? DEFAULT_DISCLAIMER,
     quality: aiResult.quality,
+    diagnostics: aiResult.diagnostics,
     cropVerification: aiResult.crop_verification,
     analyzedAt,
   };

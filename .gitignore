@@ -20,6 +20,9 @@ scratch/
 ai-service/training/.cache/
 datasets/fruit_veg_dataset.zip
 datasets/fruit_veg_raw/
+datasets/external_real/
 datasets/plant_disease_raw/
+.pytest_cache/
+ai-service/.pytest_cache/
 final_report.txt
 test_output.txt

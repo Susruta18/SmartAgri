@@ -94,17 +94,41 @@ export const DiseaseResultCard: React.FC<DiseaseResultCardProps> = ({ analysis, 
 
       {/* Rejected or Uncertain gate */}
       {(status === 'rejected' || status === 'uncertain') && (
-        <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2">
-          <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300 font-semibold text-sm">
-            <AlertTriangle className="h-5 w-5 shrink-0" />
-            {status === 'rejected' ? 'Image Quality Check Failed' : 'Uncertain Identification'}
+        <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300 font-semibold text-sm">
+              <AlertTriangle className="h-5 w-5 shrink-0" />
+              {analysis.diagnostics?.cause_label ||
+                (status === 'rejected' ? 'Image Quality Check Failed' : 'Uncertain Identification')}
+            </div>
+            {analysis.diagnostics?.cause && (
+              <Badge variant="outline" className="text-[10px] border-amber-500/40 text-amber-800 dark:text-amber-300">
+                {analysis.diagnostics.cause.replace(/_/g, ' ')}
+              </Badge>
+            )}
           </div>
           <p className="text-sm text-foreground/90 leading-relaxed">
-            {analysis.recommendation}
+            {analysis.diagnostics?.explanation || analysis.recommendation}
           </p>
-          {analysis.quality?.laplacian_variance !== undefined && (
+          {analysis.diagnostics?.next_step && (
+            <p className="text-xs text-muted-foreground leading-relaxed border-t border-amber-500/20 pt-2">
+              <span className="font-medium text-foreground/80">Next step: </span>
+              {analysis.diagnostics.next_step}
+            </p>
+          )}
+          {(analysis.quality?.laplacian_variance !== undefined ||
+            analysis.diagnostics?.ood_similarity !== undefined ||
+            analysis.diagnostics?.category_confidence !== undefined) && (
             <p className="text-[11px] text-muted-foreground">
-              Sharpness: {analysis.quality.laplacian_variance} · Brightness: {analysis.quality.mean_luminance}
+              {analysis.quality?.laplacian_variance !== undefined
+                ? `Sharpness: ${analysis.quality.laplacian_variance} · Brightness: ${analysis.quality.mean_luminance}`
+                : ''}
+              {analysis.diagnostics?.category_confidence !== undefined
+                ? `${analysis.quality?.laplacian_variance !== undefined ? ' · ' : ''}Confidence: ${analysis.diagnostics.category_confidence}% (min ${analysis.diagnostics.category_threshold ?? 70}%)`
+                : ''}
+              {analysis.diagnostics?.ood_similarity !== undefined
+                ? ` · In-domain score: ${analysis.diagnostics.ood_similarity} (min ${analysis.diagnostics.ood_threshold ?? 0.54})`
+                : ''}
             </p>
           )}
         </div>

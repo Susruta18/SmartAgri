@@ -146,3 +146,71 @@ def center_square_crop(img: Image.Image) -> Image.Image:
     s = min(w, h)
     left, top = (w - s) // 2, (h - s) // 2
     return img.crop((left, top, left + s, top + s))
+
+
+def build_diagnostics(
+    *,
+    mode: str,
+    status: str,
+    reason_code: Optional[str],
+    message: str,
+    ood_similarity: Optional[float] = None,
+    ood_threshold: Optional[float] = None,
+    category_confidence: Optional[float] = None,
+    category_threshold: Optional[float] = None,
+    condition_confidence: Optional[float] = None,
+    condition_threshold: Optional[float] = None,
+) -> dict:
+    """Structured explanation of classification or rejection outcome across Leaf and Produce predictors."""
+    item_word = "produce item" if mode == "produce" else "crop leaf"
+    domain_word = "14 supported produce categories" if mode == "produce" else "14 supported crop species"
+    ood_passed = (
+        bool(ood_similarity >= ood_threshold)
+        if (ood_similarity is not None and ood_threshold is not None)
+        else None
+    )
+
+    if status == "rejected":
+        cause = "poor_image_quality"
+        cause_label = "Poor Image Quality"
+        next_step = f"Capture a sharp, well-lit close-up of a single {item_word} and avoid blur, darkness, or glare."
+    elif reason_code in {"unsupported_produce", "unsupported_crop"}:
+        cause = reason_code
+        cause_label = "Unsupported Category Selected"
+        next_step = f"Switch selector to Auto-detect or upload one of the {domain_word}."
+    elif reason_code == "out_of_distribution":
+        cause = "out_of_distribution"
+        cause_label = "Out-of-Distribution / Unrecognized Subject"
+        next_step = (
+            f"Verify the subject is among the {domain_word} and retake a tight single-item close-up "
+            "against a simple, contrasting surface."
+        )
+    elif reason_code in {"low_produce_confidence", "low_crop_confidence"}:
+        cause = "low_confidence"
+        cause_label = "Low Identification Confidence"
+        next_step = (
+            f"Fill more of the frame with the single {item_word} in bright, even lighting on a plain surface."
+        )
+    elif reason_code in {"low_condition_confidence", "low_disease_confidence"}:
+        cause = reason_code
+        cause_label = "Condition Uncertain" if mode == "produce" else "Disease Uncertain"
+        next_step = f"Photograph the affected area closer under steady, clear lighting."
+    else:
+        cause = "confirmed"
+        cause_label = "High-Confidence Match"
+        next_step = "Inspect guidance below; remember AI visual checks do not replace lab verification."
+
+    return {
+        "cause": cause,
+        "cause_label": cause_label,
+        "explanation": message,
+        "next_step": next_step,
+        "quality_ok": status != "rejected",
+        **({"ood_passed": ood_passed} if ood_passed is not None else {}),
+        **({"ood_similarity": round(float(ood_similarity), 4)} if ood_similarity is not None else {}),
+        **({"ood_threshold": round(float(ood_threshold), 4)} if ood_threshold is not None else {}),
+        **({"category_confidence": round(float(category_confidence), 2)} if category_confidence is not None else {}),
+        **({"category_threshold": round(float(category_threshold) * 100.0, 1)} if category_threshold is not None else {}),
+        **({"condition_confidence": round(float(condition_confidence), 2)} if condition_confidence is not None else {}),
+        **({"condition_threshold": round(float(condition_threshold) * 100.0, 1)} if condition_threshold is not None else {}),
+    }
