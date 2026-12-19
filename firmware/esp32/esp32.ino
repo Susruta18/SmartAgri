@@ -1,238 +1,847 @@
-#include <WiFi.h>
 #include <HTTPClient.h>
-#include <ArduinoJson.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
 
-// Sensor Libraries
-#include <OneWire.h>
-#include <DallasTemperature.h>
-#include "DHT.h"
-#include <Wire.h>
 #include <BH1750.h>
+#include <DHT.h>
+#include <DallasTemperature.h>
+#include <OneWire.h>
+#include <Wire.h>
 
-// ==========================================
-// CONFIGURATION
-// ==========================================
+// =====================================================
+//                    WIFI DETAILS
+// =====================================================
+// Create firmware/esp32/arduino_secrets.h (gitignored) from
+// arduino_secrets.h.example, or replace the fallback values below.
 
-// Wi-Fi Credentials
-const char* WIFI_SSID = "YOUR_WIFI_SSID";
-const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
+#if __has_include("arduino_secrets.h")
+#include "arduino_secrets.h"
+#endif
 
-// Backend Configuration
-// Replace with your Render backend URL (or local IP for testing)
-const char* BACKEND_URL = "https://smartagri-backend.onrender.com/api/ingest/sensor";
-// Change this to the Device ID you registered in the dashboard
-const char* DEVICE_ID = "ESP32-001"; 
-// Set this if backend uses DEVICE_SECRET. Otherwise leave empty.
-const char* DEVICE_SECRET = ""; 
+#ifndef SECRET_WIFI_SSID
+#define SECRET_WIFI_SSID "YOUR_WIFI_SSID"
+#endif
 
-// Data transmission interval (milliseconds) - Default: 60 seconds
-const unsigned long SEND_INTERVAL = 60000;
+#ifndef SECRET_WIFI_PASSWORD
+#define SECRET_WIFI_PASSWORD "YOUR_WIFI_PASSWORD"
+#endif
 
-// ==========================================
-// GPIO PIN MAPPINGS
-// ==========================================
+const char *ssid = SECRET_WIFI_SSID;
+const char *password = SECRET_WIFI_PASSWORD;
 
-#define SOIL_MOISTURE_PIN 34 // Analog ADC1_CH6
-#define ONE_WIRE_BUS      4  // DS18B20
-#define DHT_PIN           5  // DHT22
-#define RAIN_SENSOR_PIN   35 // Analog ADC1_CH7
+// =====================================================
+//                  BACKEND DETAILS
+// =====================================================
 
-#define DHT_TYPE          DHT22
+const char *SERVER_URL =
+    "https://smartagri-o2gw.onrender.com/api/ingest/sensor";
 
-// ==========================================
-// SENSOR INSTANCES
-// ==========================================
+const char *DEVICE_ID = "ESP32-001";
 
-OneWire oneWire(ONE_WIRE_BUS);
-DallasTemperature ds18b20(&oneWire);
+const char *DEVICE_SECRET = "";
+
+// =====================================================
+//                    PIN DEFINITIONS
+// =====================================================
+
+#define DHT_PIN 4
+#define DHT_TYPE DHT22
+
+#define SOIL_MOISTURE_PIN 34
+#define RAIN_PIN 35
+
+#define SOIL_TEMP_PIN 15
+
+#define I2C_SDA 21
+#define I2C_SCL 22
+
+// =====================================================
+//                    SENSOR OBJECTS
+// =====================================================
+
 DHT dht(DHT_PIN, DHT_TYPE);
+
 BH1750 lightMeter;
 
-// ==========================================
-// CALIBRATION VALUES
-// ==========================================
+OneWire oneWire(SOIL_TEMP_PIN);
 
-// Capacitive Soil Moisture Sensor (Calibrate these values!)
-// Air = ~4095, Water = ~1500 (Depends on voltage and ESP32 ADC)
-const int SOIL_DRY = 4095;
-const int SOIL_WET = 1500;
+DallasTemperature soilTempSensor(&oneWire);
 
-// YL-83 Rain Sensor
-// Dry = 4095, Heavy Rain = ~1000
-const int RAIN_DRY = 4095;
-const int RAIN_WET = 1000;
+// =====================================================
+//              SOIL MOISTURE CALIBRATION
+// =====================================================
+
+const int SOIL_DRY_VALUE = 3200;
+const int SOIL_WET_VALUE = 1200;
+
+const int SOIL_SAMPLES = 10;
+
+// =====================================================
+//                    RAIN CALIBRATION
+// =====================================================
+
+// Higher raw value = Dry
+// Lower raw value = More Rain
+
+const int RAIN_THRESHOLD = 2000;
+
+const int RAIN_DRY_VALUE = 4095;
+const int RAIN_WET_VALUE = 1000;
+
+// =====================================================
+//                       TIMING
+// =====================================================
 
 unsigned long lastSendTime = 0;
 
-void setup() {
-  Serial.begin(115200);
-  delay(1000);
-  Serial.println("\n--- AgriSmart ESP32 Sensor Node ---");
+const unsigned long SEND_INTERVAL = 5000;
 
-  // Initialize Wi-Fi
-  connectToWiFi();
+// =====================================================
+//                  BH1750 STATUS
+// =====================================================
 
-  // Initialize Sensors
-  Serial.println("Initializing sensors...");
-  
-  // 1. DS18B20
-  ds18b20.begin();
-  
-  // 2. DHT22
-  dht.begin();
-  
-  // 3. BH1750 (I2C - Default SDA=21, SCL=22)
-  Wire.begin();
-  if (lightMeter.begin()) {
-    Serial.println("BH1750 initialized.");
+bool bh1750Available = false;
+
+byte bh1750Address = 0;
+
+// =====================================================
+//                    I2C SCANNER
+// =====================================================
+
+void scanI2C() {
+
+  Serial.println();
+  Serial.println("========================================");
+  Serial.println("              I2C SCANNER");
+  Serial.println("========================================");
+
+  int devicesFound = 0;
+
+  for (int address = 1; address < 127; address++) {
+
+    Wire.beginTransmission(address);
+
+    byte error = Wire.endTransmission();
+
+    if (error == 0) {
+
+      Serial.print("I2C device found at 0x");
+
+      if (address < 16)
+        Serial.print("0");
+
+      Serial.println(address, HEX);
+
+      devicesFound++;
+    }
+  }
+
+  if (devicesFound == 0) {
+
+    Serial.println("No I2C device found!");
+
   } else {
-    Serial.println("Error initializing BH1750");
+
+    Serial.print("Total I2C devices: ");
+
+    Serial.println(devicesFound);
   }
 
-  // ADC resolution (ESP32 is 12-bit by default: 0-4095)
-  analogReadResolution(12);
-
-  Serial.println("Setup complete.");
+  Serial.println("========================================");
 }
 
-void loop() {
-  // Ensure Wi-Fi stays connected
-  if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("Wi-Fi dropped. Reconnecting...");
-    connectToWiFi();
+// =====================================================
+//                  INITIALIZE BH1750
+// =====================================================
+
+bool initBH1750() {
+
+  Serial.println();
+  Serial.println("Initializing BH1750...");
+
+  if (lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE, 0x23, &Wire)) {
+
+    bh1750Address = 0x23;
+
+    bh1750Available = true;
+
+    Serial.println("BH1750: OK at 0x23");
+
+    return true;
   }
 
-  // Check if it's time to send data
-  if (millis() - lastSendTime >= SEND_INTERVAL) {
-    lastSendTime = millis();
-    readSensorsAndSendData();
+  if (lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE, 0x5C, &Wire)) {
+
+    bh1750Address = 0x5C;
+
+    bh1750Available = true;
+
+    Serial.println("BH1750: OK at 0x5C");
+
+    return true;
   }
+
+  bh1750Address = 0;
+
+  bh1750Available = false;
+
+  Serial.println("BH1750: NOT FOUND");
+
+  return false;
 }
 
-void connectToWiFi() {
-  Serial.print("Connecting to Wi-Fi: ");
-  Serial.println(WIFI_SSID);
-  
+// =====================================================
+//                  CONNECT WIFI
+// =====================================================
+
+void connectWiFi() {
+
+  Serial.println();
+  Serial.println("========================================");
+  Serial.println("       CONNECTING TO WIFI");
+  Serial.println("========================================");
+
   WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+  WiFi.setSleep(false);
+
+  WiFi.disconnect(true);
+
+  delay(500);
+
+  WiFi.begin(ssid, password);
 
   int attempts = 0;
-  while (WiFi.status() != WL_CONNECTED && attempts < 20) {
+
+  while (WiFi.status() != WL_CONNECTED && attempts < 30) {
+
     delay(500);
+
     Serial.print(".");
+
     attempts++;
   }
-  
+
+  Serial.println();
+
   if (WiFi.status() == WL_CONNECTED) {
-    Serial.println("\nWi-Fi connected!");
-    Serial.print("IP Address: ");
+
+    Serial.println("WIFI CONNECTED");
+
+    Serial.print("SSID       : ");
+    Serial.println(WiFi.SSID());
+
+    Serial.print("IP Address : ");
     Serial.println(WiFi.localIP());
+
+    Serial.print("RSSI       : ");
+    Serial.print(WiFi.RSSI());
+
+    Serial.println(" dBm");
+
   } else {
-    Serial.println("\nFailed to connect to Wi-Fi. Will retry later.");
+
+    Serial.println("WiFi connection failed!");
+  }
+
+  Serial.println("========================================");
+}
+
+// =====================================================
+//                 WIFI RECONNECT
+// =====================================================
+
+void checkWiFi() {
+
+  if (WiFi.status() == WL_CONNECTED)
+    return;
+
+  Serial.println();
+
+  Serial.println("WiFi disconnected. Reconnecting...");
+
+  WiFi.disconnect();
+
+  WiFi.begin(ssid, password);
+
+  int attempts = 0;
+
+  while (WiFi.status() != WL_CONNECTED && attempts < 20) {
+
+    delay(500);
+
+    Serial.print(".");
+
+    attempts++;
+  }
+
+  Serial.println();
+
+  if (WiFi.status() == WL_CONNECTED) {
+
+    Serial.println("WiFi reconnected!");
+
+    Serial.print("IP Address: ");
+
+    Serial.println(WiFi.localIP());
+
+  } else {
+
+    Serial.println("WiFi reconnect failed.");
   }
 }
 
-void readSensorsAndSendData() {
+// =====================================================
+//             READ SOIL RAW (AVERAGED)
+// =====================================================
+
+int readSoilRaw() {
+
+  long total = 0;
+
+  for (int i = 0; i < SOIL_SAMPLES; i++) {
+
+    total += analogRead(SOIL_MOISTURE_PIN);
+
+    delay(5);
+  }
+
+  return (int)(total / SOIL_SAMPLES);
+}
+
+// =====================================================
+//             SOIL MOISTURE PERCENT
+// =====================================================
+
+int rawToSoilMoisture(int rawValue) {
+
+  if (SOIL_DRY_VALUE == SOIL_WET_VALUE) {
+
+    return 0;
+  }
+
+  long moisture = map(rawValue, SOIL_DRY_VALUE, SOIL_WET_VALUE, 0, 100);
+
+  return constrain((int)moisture, 0, 100);
+}
+
+// =====================================================
+//                  RAIN SENSOR
+// =====================================================
+
+bool isRaining(int rawValue) { return rawValue < RAIN_THRESHOLD; }
+
+// =====================================================
+//                  RAIN INTENSITY
+// =====================================================
+
+int calculateRainIntensity(int rawValue) {
+
+  long intensity = map(rawValue, RAIN_DRY_VALUE, RAIN_WET_VALUE, 0, 100);
+
+  return constrain((int)intensity, 0, 100);
+}
+
+// =====================================================
+//                  BH1750 READING
+// =====================================================
+
+float readLightIntensity() {
+
+  if (!bh1750Available) {
+
+    return 0.0f;
+  }
+
+  float lux = lightMeter.readLightLevel();
+
+  if (lux < 0.0f || isnan(lux)) {
+
+    Serial.println("BH1750 invalid reading.");
+
+    return 0.0f;
+  }
+
+  return lux;
+}
+
+// =====================================================
+//              SEND DATA TO BACKEND
+// =====================================================
+
+void sendDataToBackend(
+
+    float airTemperature, float humidity,
+
+    int soilMoisture, int soilRaw,
+
+    float soilTemperature,
+
+    float lightIntensity,
+
+    bool rainDetected, int rainRaw, int rainIntensity
+
+) {
+
   if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("Cannot send data: No Wi-Fi connection.");
+
+    Serial.println("Cannot send data - WiFi disconnected.");
+
     return;
   }
 
-  Serial.println("\n--- Reading Sensors ---");
+  if (isnan(airTemperature) || isnan(humidity)) {
 
-  // 1. Soil Moisture
-  int soilRaw = analogRead(SOIL_MOISTURE_PIN);
-  int soilMoisturePercent = map(soilRaw, SOIL_DRY, SOIL_WET, 0, 100);
-  soilMoisturePercent = constrain(soilMoisturePercent, 0, 100);
-  
-  // 2. DS18B20 (Soil Temperature)
-  ds18b20.requestTemperatures();
-  float soilTemp = ds18b20.getTempCByIndex(0);
-  if (soilTemp == DEVICE_DISCONNECTED_C) {
-    soilTemp = 0.0; // Fallback or handle error
-    Serial.println("Error reading DS18B20");
+    Serial.println("DHT22 invalid. Data not uploaded.");
+
+    return;
   }
 
-  // 3. DHT22 (Air Temperature & Humidity)
-  float humidity = dht.readHumidity();
-  float airTemp = dht.readTemperature();
-  if (isnan(humidity) || isnan(airTemp)) {
-    Serial.println("Error reading DHT22");
-    humidity = 0.0;
-    airTemp = 0.0;
+  if (soilTemperature == DEVICE_DISCONNECTED_C || isnan(soilTemperature)) {
+
+    Serial.println("DS18B20 invalid. Data not uploaded.");
+
+    return;
   }
 
-  // 4. BH1750 (Light Intensity)
-  float lightLux = lightMeter.readLightLevel();
-  if (lightLux < 0) {
-    lightLux = 0.0;
-  }
+  soilMoisture = constrain(soilMoisture, 0, 100);
 
-  // 5. YL-83 (Rain Sensor)
-  int rainRaw = analogRead(RAIN_SENSOR_PIN);
-  int rainIntensity = map(rainRaw, RAIN_DRY, RAIN_WET, 0, 100);
   rainIntensity = constrain(rainIntensity, 0, 100);
-  bool rainDetected = (rainIntensity > 15); // Threshold for detection
 
-  // Print to Serial for debugging
-  Serial.printf("Soil Moisture: %d%% (Raw: %d)\n", soilMoisturePercent, soilRaw);
-  Serial.printf("Soil Temp: %.2f *C\n", soilTemp);
-  Serial.printf("Air Temp: %.2f *C, Humidity: %.2f%%\n", airTemp, humidity);
-  Serial.printf("Light: %.2f lx\n", lightLux);
-  Serial.printf("Rain: %d%% (Raw: %d, Detected: %s)\n", rainIntensity, rainRaw, rainDetected ? "YES" : "NO");
+  WiFiClientSecure client;
 
-  // Create JSON Payload
-  // Use a reasonable buffer size for this payload
-  StaticJsonDocument<512> doc;
-  
-  doc["deviceId"] = DEVICE_ID;
-  doc["soilMoisture"] = soilMoisturePercent;
-  doc["soilMoistureRaw"] = soilRaw;
-  doc["soilTemperature"] = soilTemp;
-  doc["airTemperature"] = airTemp;
-  doc["humidity"] = humidity;
-  doc["lightIntensity"] = lightLux;
-  doc["rainDetected"] = rainDetected;
-  doc["rainRaw"] = rainRaw;
-  doc["rainIntensity"] = rainIntensity;
+  client.setInsecure();
 
-  String jsonPayload;
-  serializeJson(doc, jsonPayload);
-  
-  Serial.println("Payload ready:");
-  Serial.println(jsonPayload);
-
-  // Send HTTP POST
-  sendHttpPost(jsonPayload);
-}
-
-void sendHttpPost(const String& payload) {
   HTTPClient http;
-  
-  Serial.print("Sending POST to: ");
-  Serial.println(BACKEND_URL);
-  
-  http.begin(BACKEND_URL);
+
+  Serial.println();
+  Serial.println("========================================");
+  Serial.println("       SENDING DATA TO BACKEND");
+  Serial.println("========================================");
+
+  if (!http.begin(client, SERVER_URL)) {
+
+    Serial.println("HTTP begin failed!");
+
+    return;
+  }
+
+  http.setTimeout(15000);
+
   http.addHeader("Content-Type", "application/json");
-  
+
   if (strlen(DEVICE_SECRET) > 0) {
+
     http.addHeader("X-Device-Key", DEVICE_SECRET);
   }
-  
-  // Set timeout to 10 seconds
-  http.setTimeout(10000);
 
-  int httpResponseCode = http.POST(payload);
+  // ---------------- JSON DATA ----------------
 
-  if (httpResponseCode > 0) {
-    Serial.printf("HTTP Response code: %d\n", httpResponseCode);
+  String jsonData = "{";
+
+  jsonData += "\"deviceId\":\"";
+  jsonData += DEVICE_ID;
+  jsonData += "\",";
+
+  jsonData += "\"soilMoisture\":";
+  jsonData += String(soilMoisture);
+  jsonData += ",";
+
+  jsonData += "\"soilMoistureRaw\":";
+  jsonData += String(soilRaw);
+  jsonData += ",";
+
+  jsonData += "\"soilTemperature\":";
+  jsonData += String(soilTemperature, 2);
+  jsonData += ",";
+
+  jsonData += "\"airTemperature\":";
+  jsonData += String(airTemperature, 2);
+  jsonData += ",";
+
+  jsonData += "\"humidity\":";
+  jsonData += String(humidity, 2);
+  jsonData += ",";
+
+  jsonData += "\"lightIntensity\":";
+  jsonData += String(lightIntensity, 2);
+  jsonData += ",";
+
+  jsonData += "\"rainDetected\":";
+  jsonData += rainDetected ? "true" : "false";
+  jsonData += ",";
+
+  jsonData += "\"rainRaw\":";
+  jsonData += String(rainRaw);
+  jsonData += ",";
+
+  jsonData += "\"rainIntensity\":";
+  jsonData += String(rainIntensity);
+
+  jsonData += "}";
+
+  // ---------------- PRINT JSON ----------------
+
+  Serial.println("JSON DATA:");
+
+  Serial.println(jsonData);
+
+  // ---------------- HTTP POST ----------------
+
+  int responseCode = http.POST(jsonData);
+
+  Serial.print("HTTP Response Code: ");
+
+  Serial.println(responseCode);
+
+  if (responseCode > 0) {
+
     String response = http.getString();
-    Serial.println("Backend response:");
+
+    Serial.println("Backend Response:");
+
     Serial.println(response);
+
+    if (responseCode >= 200 && responseCode < 300) {
+
+      Serial.println("DATA SENT SUCCESSFULLY");
+
+    } else {
+
+      Serial.println("BACKEND ERROR");
+    }
+
   } else {
-    Serial.printf("HTTP POST Error code: %d\n", httpResponseCode);
-    Serial.println(http.errorToString(httpResponseCode));
+
+    Serial.print("HTTP POST FAILED: ");
+
+    Serial.println(http.errorToString(responseCode));
   }
 
   http.end();
+
+  Serial.println("========================================");
+}
+
+// =====================================================
+//                       SETUP
+// =====================================================
+
+void setup() {
+
+  Serial.begin(115200);
+
+  delay(1500);
+
+  Serial.println();
+
+  Serial.println("========================================");
+
+  Serial.println("          SMART AGRI ESP32");
+
+  Serial.println("========================================");
+
+  // ---------------- I2C ----------------
+
+  Serial.println("Initializing I2C...");
+
+  Wire.begin(I2C_SDA, I2C_SCL);
+
+  delay(300);
+
+  scanI2C();
+
+  initBH1750();
+
+  // ---------------- DHT22 ----------------
+
+  Serial.println();
+
+  Serial.println("Initializing DHT22...");
+
+  dht.begin();
+
+  delay(2000);
+
+  float testHumidity = dht.readHumidity();
+
+  float testTemperature = dht.readTemperature();
+
+  if (!isnan(testHumidity) && !isnan(testTemperature)) {
+
+    Serial.println("DHT22: OK");
+
+  } else {
+
+    Serial.println("DHT22: ERROR");
+  }
+
+  // ---------------- SOIL ----------------
+
+  Serial.println();
+
+  Serial.println("Initializing Soil Moisture...");
+
+  pinMode(SOIL_MOISTURE_PIN, INPUT);
+
+  analogReadResolution(12);
+
+  Serial.print("GPIO: ");
+
+  Serial.println(SOIL_MOISTURE_PIN);
+
+  Serial.print("Initial Raw: ");
+
+  Serial.println(readSoilRaw());
+
+  Serial.print("Calibration DRY: ");
+
+  Serial.println(SOIL_DRY_VALUE);
+
+  Serial.print("Calibration WET: ");
+
+  Serial.println(SOIL_WET_VALUE);
+
+  // ---------------- RAIN ----------------
+
+  Serial.println();
+
+  Serial.println("Initializing Rain Sensor...");
+
+  pinMode(RAIN_PIN, INPUT);
+
+  Serial.print("GPIO: ");
+
+  Serial.println(RAIN_PIN);
+
+  Serial.print("Initial Raw: ");
+
+  Serial.println(analogRead(RAIN_PIN));
+
+  Serial.print("Rain Dry Calibration: ");
+
+  Serial.println(RAIN_DRY_VALUE);
+
+  Serial.print("Rain Wet Calibration: ");
+
+  Serial.println(RAIN_WET_VALUE);
+
+  // ---------------- DS18B20 ----------------
+
+  Serial.println();
+
+  Serial.println("Initializing DS18B20...");
+
+  soilTempSensor.begin();
+
+  int deviceCount = soilTempSensor.getDeviceCount();
+
+  Serial.print("DS18B20 sensors found: ");
+
+  Serial.println(deviceCount);
+
+  if (deviceCount > 0) {
+
+    Serial.println("DS18B20: OK");
+
+  } else {
+
+    Serial.println("DS18B20: NOT FOUND");
+
+    Serial.println("Check DATA + 4.7K resistor.");
+  }
+
+  // ---------------- WIFI ----------------
+
+  connectWiFi();
+
+  // ---------------- READY ----------------
+
+  Serial.println();
+
+  Serial.println("========================================");
+
+  Serial.println("         SMART AGRI SYSTEM READY");
+
+  Serial.println("========================================");
+
+  Serial.print("Device ID: ");
+
+  Serial.println(DEVICE_ID);
+
+  Serial.println("Backend upload interval: 5 seconds");
+
+  Serial.println("Rain Intensity Monitoring: ENABLED");
+
+  Serial.println("========================================");
+}
+
+// =====================================================
+//                        LOOP
+// =====================================================
+
+void loop() {
+
+  checkWiFi();
+
+  // ---------------- DHT22 ----------------
+
+  float airHumidity = dht.readHumidity();
+
+  float airTemperature = dht.readTemperature();
+
+  // ---------------- SOIL ----------------
+
+  int soilRaw = readSoilRaw();
+
+  int soilMoisture = rawToSoilMoisture(soilRaw);
+
+  // ---------------- RAIN ----------------
+
+  int rainRaw = analogRead(RAIN_PIN);
+
+  bool rainDetected = isRaining(rainRaw);
+
+  int rainIntensity = calculateRainIntensity(rainRaw);
+
+  // ---------------- BH1750 ----------------
+
+  float lightIntensity = readLightIntensity();
+
+  // ---------------- DS18B20 ----------------
+
+  soilTempSensor.requestTemperatures();
+
+  float soilTemperature = soilTempSensor.getTempCByIndex(0);
+
+  // ---------------- SERIAL MONITOR ----------------
+
+  Serial.println();
+
+  Serial.println("========================================");
+
+  Serial.println("             SENSOR DATA");
+
+  Serial.println("========================================");
+
+  Serial.print("Air Temperature : ");
+
+  if (isnan(airTemperature)) {
+
+    Serial.println("ERROR");
+
+  } else {
+
+    Serial.print(airTemperature, 2);
+
+    Serial.println(" °C");
+  }
+
+  Serial.print("Humidity        : ");
+
+  if (isnan(airHumidity)) {
+
+    Serial.println("ERROR");
+
+  } else {
+
+    Serial.print(airHumidity, 2);
+
+    Serial.println(" %");
+  }
+
+  Serial.print("Soil Raw Value  : ");
+
+  Serial.println(soilRaw);
+
+  Serial.print("Soil Moisture   : ");
+
+  Serial.print(soilMoisture);
+
+  Serial.println(" %");
+
+  Serial.print("Soil Temperature: ");
+
+  if (soilTemperature == DEVICE_DISCONNECTED_C || isnan(soilTemperature)) {
+
+    Serial.println("DS18B20 NOT FOUND");
+
+  } else {
+
+    Serial.print(soilTemperature, 2);
+
+    Serial.println(" °C");
+  }
+
+  Serial.print("Light Intensity : ");
+
+  Serial.print(lightIntensity, 2);
+
+  Serial.println(" lux");
+
+  Serial.print("Rain Raw Value  : ");
+
+  Serial.println(rainRaw);
+
+  Serial.print("Rain Detected   : ");
+
+  Serial.println(rainDetected ? "YES" : "NO");
+
+  Serial.print("Rain Intensity  : ");
+
+  Serial.print(rainIntensity);
+
+  Serial.println(" %");
+
+  Serial.print("WiFi Status     : ");
+
+  if (WiFi.status() == WL_CONNECTED) {
+
+    Serial.println("CONNECTED");
+
+    Serial.print("IP Address      : ");
+
+    Serial.println(WiFi.localIP());
+
+  } else {
+
+    Serial.println("DISCONNECTED");
+  }
+
+  Serial.println("========================================");
+
+  // ---------------- BACKEND ----------------
+
+  if (millis() - lastSendTime >= SEND_INTERVAL) {
+
+    lastSendTime = millis();
+
+    if (isnan(airTemperature) || isnan(airHumidity)) {
+
+      Serial.println("DHT22 invalid. Data not uploaded.");
+
+    } else if (soilTemperature == DEVICE_DISCONNECTED_C ||
+               isnan(soilTemperature)) {
+
+      Serial.println("DS18B20 invalid. Data not uploaded.");
+
+    } else {
+
+      sendDataToBackend(
+
+          airTemperature, airHumidity,
+
+          soilMoisture, soilRaw,
+
+          soilTemperature,
+
+          lightIntensity,
+
+          rainDetected, rainRaw, rainIntensity
+
+      );
+    }
+  }
+
+  delay(1000);
 }

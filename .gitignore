@@ -5,6 +5,7 @@ build/
 .env
 .env.local
 .env.production.local
+firmware/esp32/arduino_secrets.h
 .DS_Store
 *.log
 ai-service/venv/

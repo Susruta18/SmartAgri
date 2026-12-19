@@ -1,32 +1,39 @@
-# React + TypeScript + Vite
+# SmartAgri Frontend & Mobile App (React + Capacitor Android)
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Responsive precision agriculture web application and native Capacitor Android app built with **React 19**, **TypeScript**, **Vite**, **Tailwind CSS**, **TanStack Query**, **Recharts**, and **Capacitor 8**.
 
-Currently, two official plugins are available:
+---
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Key Modules
 
-## React Compiler
+- **Live Farm Telemetry (`src/pages/Dashboard.tsx`):** Real-time Socket.IO stream for ESP32 soil moisture (raw ADC), soil/air temperature, humidity, ambient lux, and rainfall intensity.
+- **Dual-Mode Crop & Produce Scanner (`src/pages/CropHealth.tsx`, `src/pages/PlantDiseaseDetection.tsx`):**
+  - Mode switcher (`DetectionModeSwitch.tsx`) between **Leaf Disease Detection** (14 crops / 38 classes) and **Fruit & Vegetable Detection** (14 produce categories / Healthy vs. Rotten).
+  - Native Capacitor Camera capture & client normalization (`src/services/cameraService.ts`, bounded to `1024px` max dimension without double re-encoding).
+  - Rich diagnostic cards (`src/components/DiseaseResultCard.tsx`) showing confidence, severity/visible condition, `crop_verification` cross-check feedback, `diagnostics` explanations on uncertain/OOD/rejected captures, and scan history replay.
+- **Analytics, Weather, Notifications & Device Settings:** Yield advisory integration, alerts, push notifications via `@capacitor/push-notifications`, and ESP32 sensor device pairing.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+---
 
-## Expanding the Oxlint configuration
+## Scripts & Mobile Build
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
+```powershell
+# Install dependencies
+npm install
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+# Type-check & lint
+npx tsc --noEmit
+npm run lint
+
+# Local development server
+npm run dev
+
+# Build production bundle (uses .env.production Render URLs) & sync Android APK project
+npm run build
+npx cap sync android
+
+# Compile debug Android APK
+cd android
+.\gradlew.bat assembleDebug --no-daemon
+# APK output: android/app/build/outputs/apk/debug/app-debug.apk
 ```
-
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.

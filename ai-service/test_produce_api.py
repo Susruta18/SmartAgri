@@ -146,12 +146,15 @@ def test_produce_api_endpoints_and_all_14_categories():
             body_or = r_or.json()
             assert "low_foliage_signal" not in body_or.get("quality", {}).get("warnings", [])
 
-        # Sample real held-out test images across all 28 produce classes
-        if os.path.isfile(TEST_CSV):
+        # Sample real held-out test images across all 28 produce classes when local dataset is present
+        raw_fv_dir = os.path.join(ROOT, "datasets", "fruit_veg_raw")
+        if os.path.isfile(TEST_CSV) and os.path.isdir(raw_fv_dir):
             df = pd.read_csv(TEST_CSV)
             samples = df.groupby("class_folder", group_keys=False).head(1)
             for _, row in samples.iterrows():
                 img_path = os.path.join(ROOT, "datasets", row["image_path"].replace("\\", "/"))
+                if not os.path.isfile(img_path):
+                    continue
                 with open(img_path, "rb") as f:
                     resp = client.post("/predict/produce", files={"file": (os.path.basename(img_path), f.read(), "image/jpeg")})
                 assert resp.status_code == 200
